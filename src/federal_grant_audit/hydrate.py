@@ -1,11 +1,13 @@
-"""Deterministic API hydration and fail-closed SHA-256 verification for official federal grant sources."""
+"""Deterministic API hydration, atomic snapshot promotion, and fail-closed SHA-256 verification."""
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import datetime as dt
 from email.utils import parsedate_to_datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -26,10 +28,15 @@ from .sources import (
     NIH_INCLUDE_FIELDS,
     NIH_PAGE_LIMIT,
     NIH_REPORTER_ENDPOINT,
+    USASPENDING_ALLOWED_AWARD_TYPES,
     USASPENDING_COUNT_ENDPOINT,
+    USASPENDING_DAIMS_AWARD_TYPES,
     USASPENDING_ENDPOINT,
+    USASPENDING_EXPECTED_AGENCY,
+    USASPENDING_EXPECTED_SUB_AGENCY,
     USASPENDING_FIELDS,
     USASPENDING_FY_WINDOWS,
+    USASPENDING_LEGACY_AWARD_TYPES,
     USASPENDING_PAGE_LIMIT,
     USASPENDING_WINDOW_END,
     USASPENDING_WINDOW_START,
@@ -73,7 +80,7 @@ REQUIRED_SOURCE_KEYS = {
 
 
 class ManifestError(ValueError):
-    """Raised when source_manifest.json or API response pagination fails fail-closed validation."""
+    """Raised when source_manifest.json, raw row contents, or API pagination fails fail-closed validation."""
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -86,6 +93,10 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _is_nonneg_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
 def _parse_iso_utc(value: Any, field_name: str, source_id: str) -> dt.datetime:
@@ -120,6 +131,83 @@ def _validate_http_date_fields(
         raise ManifestError(f"HTTP Date header missing timezone in {source_id}: {http_date!r}")
 
 
+def _validate_nih_row(
+    row: Any,
+    *,
+    slug: str,
+    seen_appl_ids: set[int],
+    expected_fy: int | None = None,
+) -> int:
+    if not isinstance(row, dict) or row.get("appl_id") is None:
+        raise ManifestError(f"NIH RePORTER malformed row without appl_id for {slug}")
+    raw_appl = row.get("appl_id")
+    if isinstance(raw_appl, bool):
+        raise ManifestError(f"NIH RePORTER boolean appl_id for {slug}: {raw_appl!r}")
+    try:
+        appl_id = int(raw_appl)
+    except (TypeError, ValueError) as exc:
+        raise ManifestError(f"NIH RePORTER non-integer appl_id for {slug}: {raw_appl!r}") from exc
+    if appl_id in seen_appl_ids:
+        raise ManifestError(f"NIH RePORTER duplicate appl_id={appl_id} across/within partitions for {slug}")
+
+    raw_fy = row.get("fiscal_year")
+    if isinstance(raw_fy, bool) or raw_fy is None:
+        raise ManifestError(f"NIH RePORTER missing/invalid fiscal_year for {slug} appl_id={appl_id}: {raw_fy!r}")
+    try:
+        fy_val = int(raw_fy)
+    except (TypeError, ValueError) as exc:
+        raise ManifestError(f"NIH RePORTER non-integer fiscal_year for {slug} appl_id={appl_id}: {raw_fy!r}") from exc
+
+    if expected_fy is not None and fy_val != expected_fy:
+        raise ManifestError(
+            f"NIH RePORTER off-year row in {slug}: partition FY{expected_fy} returned appl_id={appl_id} with fiscal_year={fy_val}"
+        )
+    if fy_val not in FISCAL_YEARS:
+        raise ManifestError(
+            f"NIH RePORTER out-of-window fiscal_year={fy_val} for {slug} appl_id={appl_id} (expected {FISCAL_YEARS})"
+        )
+
+    seen_appl_ids.add(appl_id)
+    return appl_id
+
+
+def _validate_usaspending_row(row: Any, *, inst: InstitutionSpec) -> tuple[str, str]:
+    """Validate USASpending row scope (UEI, agency, subagency, award type) and return (key, award_type)."""
+    if not isinstance(row, dict):
+        raise ManifestError(f"USASpending malformed non-object row for {inst.slug}")
+    key = str(row.get("generated_internal_id") or row.get("Award ID") or "").strip()
+    if not key:
+        raise ManifestError(f"USASpending row missing Award ID and generated_internal_id for {inst.slug}")
+
+    row_uei = str(row.get("Recipient UEI") or "").strip().upper()
+    if row_uei != inst.uei:
+        raise ManifestError(
+            f"USASpending row Recipient UEI mismatch in {inst.slug} ({key}): expected {inst.uei}, got {row_uei!r}"
+        )
+
+    agency = str(row.get("Awarding Agency") or "").strip()
+    if agency != USASPENDING_EXPECTED_AGENCY:
+        raise ManifestError(
+            f"USASpending out-of-scope Awarding Agency in {inst.slug} ({key}): "
+            f"expected {USASPENDING_EXPECTED_AGENCY!r}, got {agency!r}"
+        )
+
+    sub_agency = str(row.get("Awarding Sub Agency") or "").strip()
+    if sub_agency != USASPENDING_EXPECTED_SUB_AGENCY:
+        raise ManifestError(
+            f"USASpending out-of-scope Awarding Sub Agency in {inst.slug} ({key}): "
+            f"expected {USASPENDING_EXPECTED_SUB_AGENCY!r}, got {sub_agency!r}"
+        )
+
+    award_type = str(row.get("Award Type") or "").strip()
+    if award_type not in USASPENDING_ALLOWED_AWARD_TYPES:
+        raise ManifestError(
+            f"USASpending out-of-scope Award Type in {inst.slug} ({key}): {award_type!r} "
+            f"(allowed: {sorted(USASPENDING_ALLOWED_AWARD_TYPES)})"
+        )
+    return key, award_type
+
+
 def build_nih_request_spec(inst: InstitutionSpec) -> dict[str, Any]:
     """Return the exact paginated request specification executed by fetch_nih_institution."""
     return {
@@ -151,8 +239,8 @@ def build_usaspending_request_spec(inst: InstitutionSpec) -> dict[str, Any]:
                 {
                     "type": "awarding",
                     "tier": "subtier",
-                    "name": "National Institutes of Health",
-                    "toptier_name": "Department of Health and Human Services",
+                    "name": USASPENDING_EXPECTED_SUB_AGENCY,
+                    "toptier_name": USASPENDING_EXPECTED_AGENCY,
                 }
             ],
             "recipient_search_text": [inst.uei],
@@ -197,15 +285,16 @@ def fetch_nih_institution(
     inst: InstitutionSpec,
     post_fn=_post_json,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
-    """Fetch all FY 2022–2025 NIH RePORTER projects for one institution with fail-closed pagination checks."""
+    """Fetch all FY 2022–2025 NIH RePORTER projects for one institution with fail-closed partition & uniqueness checks."""
     all_rows: dict[int, dict[str, Any]] = {}
+    seen_all_appl_ids: set[int] = set()
     last_http_date: str | None = None
     request_spec = build_nih_request_spec(inst)
 
     for fy in FISCAL_YEARS:
         offset = 0
         expected_total: int | None = None
-        fy_seen_appl_ids: set[int] = set()
+        fy_count = 0
         while True:
             payload = {
                 "criteria": {"fiscal_years": [fy], "org_names": [inst.nih_org_name]},
@@ -221,11 +310,9 @@ def fetch_nih_institution(
             if "results" not in data or not isinstance(data["results"], list):
                 raise ManifestError(f"NIH RePORTER missing list 'results' for {inst.slug} FY{fy} offset={offset}")
             meta = data.get("meta")
-            if not isinstance(meta, dict) or not isinstance(meta.get("total"), int) or isinstance(meta.get("total"), bool):
-                raise ManifestError(f"NIH RePORTER missing integer meta.total for {inst.slug} FY{fy} offset={offset}")
+            if not isinstance(meta, dict) or not _is_nonneg_int(meta.get("total")):
+                raise ManifestError(f"NIH RePORTER missing non-negative integer meta.total for {inst.slug} FY{fy} offset={offset}")
             total = int(meta["total"])
-            if total < 0:
-                raise ManifestError(f"NIH RePORTER negative meta.total={total} for {inst.slug} FY{fy}")
             if expected_total is None:
                 expected_total = total
             elif total != expected_total:
@@ -248,14 +335,11 @@ def fetch_nih_institution(
                 )
 
             for row in batch:
-                if not isinstance(row, dict) or row.get("appl_id") is None:
-                    raise ManifestError(f"NIH RePORTER malformed row without appl_id for {inst.slug} FY{fy}")
-                try:
-                    appl_id = int(row["appl_id"])
-                except (TypeError, ValueError) as exc:
-                    raise ManifestError(f"NIH RePORTER non-integer appl_id for {inst.slug} FY{fy}: {row.get('appl_id')!r}") from exc
-                fy_seen_appl_ids.add(appl_id)
+                appl_id = _validate_nih_row(
+                    row, slug=inst.slug, seen_appl_ids=seen_all_appl_ids, expected_fy=fy
+                )
                 all_rows[appl_id] = row
+                fy_count += 1
 
             offset += len(batch)
             if offset > total:
@@ -266,10 +350,10 @@ def fetch_nih_institution(
                 break
             time.sleep(0.15)
 
-        if len(fy_seen_appl_ids) != (expected_total or 0):
+        if fy_count != (expected_total or 0):
             raise ManifestError(
-                f"NIH RePORTER unique row count mismatch for {inst.slug} FY{fy}: "
-                f"unique={len(fy_seen_appl_ids)} vs meta.total={expected_total}"
+                f"NIH RePORTER row count mismatch for {inst.slug} FY{fy}: "
+                f"received={fy_count} vs meta.total={expected_total}"
             )
 
     if not all_rows:
@@ -295,8 +379,8 @@ def fetch_usaspending_count(
                 {
                     "type": "awarding",
                     "tier": "subtier",
-                    "name": "National Institutes of Health",
-                    "toptier_name": "Department of Health and Human Services",
+                    "name": USASPENDING_EXPECTED_SUB_AGENCY,
+                    "toptier_name": USASPENDING_EXPECTED_AGENCY,
                 }
             ],
             "recipient_search_text": [inst.uei],
@@ -306,11 +390,11 @@ def fetch_usaspending_count(
     if not isinstance(data, dict) or not isinstance(data.get("results"), dict):
         raise ManifestError(f"USASpending count API returned malformed payload for {inst.slug}")
     grants = data["results"].get("grants")
-    if not isinstance(grants, int) or isinstance(grants, bool) or grants < 0:
+    if not _is_nonneg_int(grants):
         raise ManifestError(f"USASpending count API missing non-negative integer grants for {inst.slug}: {grants!r}")
     if http_date is not None:
         _validate_http_date_fields(http_date, "observed", f"usaspending_count_{inst.slug}")
-    return grants, http_date
+    return int(grants), http_date
 
 
 def fetch_usaspending_institution(
@@ -318,7 +402,7 @@ def fetch_usaspending_institution(
     post_fn=_post_json,
     verify_combined_count: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
-    """Fetch all USASpending HHS/NIH assistance awards (FY22–FY25) for one UEI with fail-closed checks."""
+    """Fetch all USASpending HHS/NIH assistance awards (FY22–FY25) for one UEI with strict row-scope checks."""
     all_rows: dict[str, dict[str, Any]] = {}
     last_http_date: str | None = None
     request_spec = build_usaspending_request_spec(inst)
@@ -356,7 +440,7 @@ def fetch_usaspending_institution(
             if not isinstance(meta.get("hasNext"), bool):
                 raise ManifestError(f"USASpending missing boolean page_metadata.hasNext for {inst.slug} p={page}")
             meta_page = meta.get("page")
-            if not isinstance(meta_page, int) or isinstance(meta_page, bool) or meta_page != page:
+            if not _is_nonneg_int(meta_page) or meta_page != page:
                 raise ManifestError(
                     f"USASpending page_metadata.page mismatch for {inst.slug}: expected {page}, got {meta_page!r}"
                 )
@@ -376,11 +460,7 @@ def fetch_usaspending_institution(
                 )
 
             for row in batch:
-                if not isinstance(row, dict):
-                    raise ManifestError(f"USASpending malformed non-object row for {inst.slug} p={page}")
-                key = str(row.get("generated_internal_id") or row.get("Award ID") or "").strip()
-                if not key:
-                    raise ManifestError(f"USASpending row missing Award ID and generated_internal_id for {inst.slug}")
+                key, _ = _validate_usaspending_row(row, inst=inst)
                 all_rows[key] = row
 
             if not meta["hasNext"]:
@@ -457,23 +537,8 @@ def _write_canonical_jsonl(path: Path, rows: list[dict[str, Any]]) -> tuple[str,
     return sha256_bytes(content), len(content)
 
 
-def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
-    if not isinstance(manifest, dict):
-        raise ManifestError("Manifest root must be a JSON object.")
-    missing_root = REQUIRED_MANIFEST_KEYS - set(manifest.keys())
-    if missing_root:
-        raise ManifestError(f"Manifest missing required keys: {sorted(missing_root)}")
-    if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
-        raise ManifestError(
-            f"Unsupported manifest schema_version: {manifest.get('schema_version')!r} (expected {MANIFEST_SCHEMA_VERSION!r})"
-        )
-    expected_cohort = [inst.slug for inst in INSTITUTIONS]
-    if manifest.get("cohort_institutions") != expected_cohort:
-        raise ManifestError(
-            f"Manifest cohort_institutions mismatch: got {manifest.get('cohort_institutions')!r}, expected {expected_cohort!r}"
-        )
-
-    daims = manifest.get("daims_award_type_comparison")
+def _validate_daims_metadata(daims: Any) -> dict[str, dict[str, int]]:
+    """Strictly validate DAIMS institution identities, non-negative subgroup counts, additivity, totals, and shares."""
     if not isinstance(daims, dict):
         raise ManifestError("Manifest daims_award_type_comparison must be an object.")
     if daims.get("endpoint") != USASPENDING_COUNT_ENDPOINT:
@@ -492,11 +557,88 @@ def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
     )
     if daims.get("agency_publication_date") is not None:
         raise ManifestError("daims_award_type_comparison.agency_publication_date must be null (API does not supply it)")
+
     daims_insts = daims.get("by_institution")
     if not isinstance(daims_insts, list) or len(daims_insts) != len(INSTITUTIONS):
         raise ManifestError("daims_award_type_comparison.by_institution must cover all 6 institutions")
-    if [r.get("institution_slug") for r in daims_insts] != expected_cohort:
+
+    expected_cohort = [inst.slug for inst in INSTITUTIONS]
+    if [r.get("institution_slug") if isinstance(r, dict) else None for r in daims_insts] != expected_cohort:
         raise ManifestError("daims_award_type_comparison.by_institution slugs mismatch configured cohort")
+
+    by_slug: dict[str, dict[str, int]] = {}
+    sum_legacy = 0
+    sum_daims = 0
+    sum_combined = 0
+    for rec in daims_insts:
+        if not isinstance(rec, dict):
+            raise ManifestError("daims_award_type_comparison.by_institution entries must be objects")
+        slug = rec["institution_slug"]
+        inst = INSTITUTIONS_BY_SLUG[slug]
+        if rec.get("institution_name") != inst.display_name:
+            raise ManifestError(f"DAIMS institution_name mismatch for {slug}: {rec.get('institution_name')!r}")
+        if rec.get("uei") != inst.uei:
+            raise ManifestError(f"DAIMS UEI mismatch for {slug}: expected {inst.uei}, got {rec.get('uei')!r}")
+
+        leg = rec.get("legacy_02_05_awards")
+        dms = rec.get("daims_f001_f002_awards")
+        cmb = rec.get("combined_awards")
+        if not (_is_nonneg_int(leg) and _is_nonneg_int(dms) and _is_nonneg_int(cmb)):
+            raise ManifestError(
+                f"DAIMS counts must be non-negative integers for {slug}: legacy={leg!r}, daims={dms!r}, combined={cmb!r}"
+            )
+        if leg + dms != cmb:
+            raise ManifestError(
+                f"DAIMS additivity mismatch for {slug}: legacy({leg}) + daims({dms}) != combined({cmb})"
+            )
+        exp_share = round(100.0 * dms / max(cmb, 1), 2)
+        act_share = rec.get("daims_share_pct")
+        if not isinstance(act_share, (int, float)) or isinstance(act_share, bool) or abs(float(act_share) - exp_share) > 1e-6:
+            raise ManifestError(
+                f"DAIMS daims_share_pct mismatch for {slug}: expected {exp_share}, got {act_share!r}"
+            )
+        sum_legacy += leg
+        sum_daims += dms
+        sum_combined += cmb
+        by_slug[slug] = {"legacy": leg, "daims": dms, "combined": cmb}
+
+    tot_leg = daims.get("total_legacy_02_05_awards")
+    tot_dms = daims.get("total_daims_f001_f002_awards")
+    tot_cmb = daims.get("total_combined_awards")
+    if not (_is_nonneg_int(tot_leg) and _is_nonneg_int(tot_dms) and _is_nonneg_int(tot_cmb)):
+        raise ManifestError("DAIMS top-level totals must be non-negative integers")
+    if tot_leg != sum_legacy or tot_dms != sum_daims or tot_cmb != sum_combined or (tot_leg + tot_dms != tot_cmb):
+        raise ManifestError(
+            f"DAIMS top-level totals disagree with institution sums: "
+            f"reported=({tot_leg}, {tot_dms}, {tot_cmb}) vs sum=({sum_legacy}, {sum_daims}, {sum_combined})"
+        )
+    exp_tot_share = round(100.0 * tot_dms / max(tot_cmb, 1), 2)
+    act_tot_share = daims.get("daims_share_pct")
+    if not isinstance(act_tot_share, (int, float)) or isinstance(act_tot_share, bool) or abs(float(act_tot_share) - exp_tot_share) > 1e-6:
+        raise ManifestError(
+            f"DAIMS top-level daims_share_pct mismatch: expected {exp_tot_share}, got {act_tot_share!r}"
+        )
+
+    return by_slug
+
+
+def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
+    if not isinstance(manifest, dict):
+        raise ManifestError("Manifest root must be a JSON object.")
+    missing_root = REQUIRED_MANIFEST_KEYS - set(manifest.keys())
+    if missing_root:
+        raise ManifestError(f"Manifest missing required keys: {sorted(missing_root)}")
+    if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+        raise ManifestError(
+            f"Unsupported manifest schema_version: {manifest.get('schema_version')!r} (expected {MANIFEST_SCHEMA_VERSION!r})"
+        )
+    expected_cohort = [inst.slug for inst in INSTITUTIONS]
+    if manifest.get("cohort_institutions") != expected_cohort:
+        raise ManifestError(
+            f"Manifest cohort_institutions mismatch: got {manifest.get('cohort_institutions')!r}, expected {expected_cohort!r}"
+        )
+
+    daims_by_slug = _validate_daims_metadata(manifest.get("daims_award_type_comparison"))
 
     sources = manifest.get("sources")
     if not isinstance(sources, list) or not sources:
@@ -507,7 +649,6 @@ def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
         *(f"usaspending_{inst.slug}" for inst in INSTITUTIONS),
     }
     seen_ids: set[str] = set()
-    daims_combined_by_slug = {r["institution_slug"]: r["combined_awards"] for r in daims_insts}
 
     for idx, entry in enumerate(sources):
         if not isinstance(entry, dict):
@@ -552,10 +693,10 @@ def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
                 raise ManifestError(f"action_window mismatch in {sid}: {entry.get('action_window')!r}")
             if entry.get("award_type_codes") != list(ASSISTANCE_AWARD_TYPE_CODES):
                 raise ManifestError(f"award_type_codes mismatch in {sid}: {entry.get('award_type_codes')!r}")
-            if entry["row_count"] != daims_combined_by_slug[slug]:
+            if entry["row_count"] != daims_by_slug[slug]["combined"]:
                 raise ManifestError(
                     f"Row count in {sid} ({entry['row_count']}) disagrees with daims_award_type_comparison "
-                    f"({daims_combined_by_slug[slug]})"
+                    f"({daims_by_slug[slug]['combined']})"
                 )
 
         if entry["system"] != expected_system:
@@ -574,9 +715,9 @@ def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
 
         if not isinstance(entry["sha256"], str) or not HEX64_RE.match(entry["sha256"]):
             raise ManifestError(f"Invalid sha256 in {sid}: {entry['sha256']!r}")
-        if not isinstance(entry["row_count"], int) or isinstance(entry["row_count"], bool) or entry["row_count"] <= 0:
+        if not _is_nonneg_int(entry["row_count"]) or entry["row_count"] == 0:
             raise ManifestError(f"Invalid positive row_count in {sid}: {entry['row_count']!r}")
-        if not isinstance(entry["byte_size"], int) or isinstance(entry["byte_size"], bool) or entry["byte_size"] <= 0:
+        if not _is_nonneg_int(entry["byte_size"]) or entry["byte_size"] == 0:
             raise ManifestError(f"Invalid positive byte_size in {sid}: {entry['byte_size']!r}")
 
         _parse_iso_utc(entry["retrieved_utc"], "retrieved_utc", sid)
@@ -638,20 +779,128 @@ def write_provenance_markdown(manifest: dict[str, Any], out_path: Path = DEFAULT
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _activate_verified_generation(
+    *,
+    stage_raw: Path,
+    stage_manifest: Path,
+    stage_prov: Path,
+    raw_dir: Path,
+    manifest_path: Path,
+    prov_path: Path,
+    write_manifest: bool,
+    on_promote_step: Callable[[str], None] | None = None,
+) -> None:
+    """Atomically swap a fully verified staged generation into place, rolling back completely on any error."""
+    raw_dir.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Prepare sibling next-generation raw directory on the same filesystem for atomic directory swap
+    next_raw = Path(tempfile.mkdtemp(prefix=".raw_next_", dir=raw_dir.parent))
+    backup_dir = Path(tempfile.mkdtemp(prefix=".snapshot_backup_", dir=manifest_path.parent))
+    prev_raw_stash = raw_dir.parent / f".raw_prev_{os.getpid()}_{time.time_ns()}"
+
+    had_raw_dir = raw_dir.exists()
+    had_manifest = manifest_path.exists()
+    had_prov = prov_path.exists()
+    swapped_raw = False
+    wrote_manifest_file = False
+    wrote_prov_file = False
+
+    try:
+        # Copy verified staged files into same-filesystem next_raw
+        for src_file in sorted(stage_raw.iterdir()):
+            shutil.copy2(src_file, next_raw / src_file.name)
+
+        if had_manifest:
+            shutil.copy2(manifest_path, backup_dir / "source_manifest.json")
+        if had_prov:
+            shutil.copy2(prov_path, backup_dir / "PROVENANCE.md")
+
+        if on_promote_step:
+            on_promote_step("before_raw_swap")
+
+        # 1. Single directory swap for raw_dir
+        if had_raw_dir:
+            os.replace(raw_dir, prev_raw_stash)
+        os.replace(next_raw, raw_dir)
+        swapped_raw = True
+
+        if on_promote_step:
+            on_promote_step("after_raw_swap")
+
+        if write_manifest:
+            # 2. Promote manifest atomically
+            tmp_man = manifest_path.parent / f".{manifest_path.name}.tmp.{os.getpid()}"
+            shutil.copy2(stage_manifest, tmp_man)
+            os.replace(tmp_man, manifest_path)
+            wrote_manifest_file = True
+
+            if on_promote_step:
+                on_promote_step("after_manifest_swap")
+
+            # 3. Promote provenance ledger atomically
+            tmp_prov = prov_path.parent / f".{prov_path.name}.tmp.{os.getpid()}"
+            shutil.copy2(stage_prov, tmp_prov)
+            os.replace(tmp_prov, prov_path)
+            wrote_prov_file = True
+
+            if on_promote_step:
+                on_promote_step("after_provenance_swap")
+
+        # Clean up previous snapshot only after every piece of the new generation is live
+        if prev_raw_stash.exists():
+            shutil.rmtree(prev_raw_stash)
+    except BaseException:
+        # Guaranteed rollback to previously installed verified generation
+        if wrote_prov_file:
+            if had_prov and (backup_dir / "PROVENANCE.md").exists():
+                shutil.copy2(backup_dir / "PROVENANCE.md", prov_path)
+            elif prov_path.exists():
+                prov_path.unlink()
+        if wrote_manifest_file:
+            if had_manifest and (backup_dir / "source_manifest.json").exists():
+                shutil.copy2(backup_dir / "source_manifest.json", manifest_path)
+            elif manifest_path.exists():
+                manifest_path.unlink()
+        if swapped_raw:
+            failed_raw = raw_dir.parent / f".raw_failed_{os.getpid()}_{time.time_ns()}"
+            if raw_dir.exists():
+                os.replace(raw_dir, failed_raw)
+            if had_raw_dir and prev_raw_stash.exists():
+                os.replace(prev_raw_stash, raw_dir)
+            if failed_raw.exists():
+                shutil.rmtree(failed_raw, ignore_errors=True)
+        raise
+    finally:
+        if next_raw.exists():
+            shutil.rmtree(next_raw, ignore_errors=True)
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+
 def hydrate_all(
     raw_dir: Path = DEFAULT_RAW_DIR,
     manifest_path: Path = DEFAULT_MANIFEST,
     write_manifest: bool = False,
     post_fn=_post_json,
+    on_promote_step: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Hydrate all 12 extracts into a temporary staging directory, verify fail-closed, then atomically promote."""
+    """Hydrate all 12 extracts into staging, validate against existing pin (default) or new manifest (--write-manifest), and activate atomically."""
     raw_dir = raw_dir.resolve()
     manifest_path = manifest_path.resolve()
+    prov_path = manifest_path.parent / "PROVENANCE.md"
+
+    if not write_manifest and not manifest_path.exists():
+        raise ManifestError(
+            f"Pinned manifest not found at {manifest_path}. "
+            "Default hydrate verifies live extracts against an existing pin; pass --write-manifest to create or re-pin a new snapshot."
+        )
 
     with tempfile.TemporaryDirectory(prefix="grant_hydrate_stage_") as tmp_str:
         stage_raw = Path(tmp_str) / "raw"
         stage_raw.mkdir(parents=True, exist_ok=True)
         stage_manifest = Path(tmp_str) / "source_manifest.json"
+        stage_prov = Path(tmp_str) / "PROVENANCE.md"
 
         daims_comparison = fetch_daims_comparison(post_fn=post_fn)
         entries: list[dict[str, Any]] = []
@@ -712,7 +961,7 @@ def hydrate_all(
             )
             print(f"Hydrated {usa_rel}: {len(usa_rows):,} rows ({usa_bytes:,} bytes)")
 
-        manifest = validate_manifest_structure(
+        candidate_manifest = validate_manifest_structure(
             {
                 "schema_version": MANIFEST_SCHEMA_VERSION,
                 "license_notice": "Official U.S. government public-domain data (17 U.S.C. § 105) from NIH RePORTER and USASpending.gov; zero synthetic data.",
@@ -721,27 +970,45 @@ def hydrate_all(
                 "sources": entries,
             }
         )
-        stage_manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        # Fail-closed verification on staged files before promoting anything
+        stage_manifest.write_text(json.dumps(candidate_manifest, indent=2) + "\n", encoding="utf-8")
+        write_provenance_markdown(candidate_manifest, stage_prov)
+
+        # Fail-closed verification on the complete staged generation first
         verify_raw_sources(raw_dir=stage_raw, manifest_path=stage_manifest)
 
-        # Promote verified raw extracts
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        for entry in manifest["sources"]:
-            src_file = stage_raw / entry["relative_path"]
-            dst_file = raw_dir / entry["relative_path"]
-            tmp_dst = raw_dir / f".{entry['relative_path']}.tmp"
-            shutil.copy2(src_file, tmp_dst)
-            tmp_dst.replace(dst_file)
+        if not write_manifest:
+            # Default mode: candidate extracts MUST match the existing installed pin before installing anything
+            try:
+                installed_manifest = verify_raw_sources(raw_dir=stage_raw, manifest_path=manifest_path)
+            except ManifestError as exc:
+                raise ManifestError(
+                    f"Live API snapshot differs from pinned manifest at {manifest_path} ({exc}). "
+                    "Installed snapshot left untouched; re-run with --write-manifest to explicitly re-pin a new snapshot."
+                ) from exc
+            _activate_verified_generation(
+                stage_raw=stage_raw,
+                stage_manifest=stage_manifest,
+                stage_prov=stage_prov,
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                prov_path=prov_path,
+                write_manifest=False,
+                on_promote_step=on_promote_step,
+            )
+            return installed_manifest
 
-        if write_manifest:
-            manifest_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_man = manifest_path.parent / f".{manifest_path.name}.tmp"
-            shutil.copy2(stage_manifest, tmp_man)
-            tmp_man.replace(manifest_path)
-            write_provenance_markdown(manifest, manifest_path.parent / "PROVENANCE.md")
-
-    return manifest
+        # Explicit re-pin mode: atomically activate raw extracts, manifest, and provenance together
+        _activate_verified_generation(
+            stage_raw=stage_raw,
+            stage_manifest=stage_manifest,
+            stage_prov=stage_prov,
+            raw_dir=raw_dir,
+            manifest_path=manifest_path,
+            prov_path=prov_path,
+            write_manifest=True,
+            on_promote_step=on_promote_step,
+        )
+        return candidate_manifest
 
 
 def verify_raw_sources(
@@ -756,6 +1023,10 @@ def verify_raw_sources(
     except json.JSONDecodeError as exc:
         raise ManifestError(f"Manifest JSON invalid: {exc}") from exc
     validate_manifest_structure(manifest)
+
+    daims_by_slug = {
+        r["institution_slug"]: r for r in manifest["daims_award_type_comparison"]["by_institution"]
+    }
 
     for entry in manifest["sources"]:
         target = (raw_dir / entry["relative_path"]).resolve()
@@ -773,7 +1044,15 @@ def verify_raw_sources(
             raise ManifestError(
                 f"SHA-256 mismatch for {entry['source_id']}: expected {entry['sha256']}, got {actual_sha}"
             )
+
+        inst = INSTITUTIONS_BY_SLUG[entry["institution_slug"]]
+        is_nih = entry["system"] == "NIH RePORTER API v2"
+        seen_nih_appl_ids: set[int] = set()
+        seen_usa_keys: set[str] = set()
+        observed_legacy_n = 0
+        observed_daims_n = 0
         row_count = 0
+
         with target.open("r", encoding="utf-8") as fh:
             for line_num, line in enumerate(fh, start=1):
                 if not line.strip():
@@ -786,11 +1065,32 @@ def verify_raw_sources(
                     ) from exc
                 if not isinstance(obj, dict):
                     raise ManifestError(f"Non-object JSONL line {line_num} in {entry['source_id']}")
+                if is_nih:
+                    _validate_nih_row(obj, slug=inst.slug, seen_appl_ids=seen_nih_appl_ids)
+                else:
+                    key, award_type = _validate_usaspending_row(obj, inst=inst)
+                    if key in seen_usa_keys:
+                        raise ManifestError(f"Duplicate USASpending award key {key} in {entry['source_id']}")
+                    seen_usa_keys.add(key)
+                    if award_type in USASPENDING_DAIMS_AWARD_TYPES:
+                        observed_daims_n += 1
+                    elif award_type in USASPENDING_LEGACY_AWARD_TYPES:
+                        observed_legacy_n += 1
                 row_count += 1
+
         if row_count != entry["row_count"]:
             raise ManifestError(
                 f"Row-count mismatch for {entry['source_id']}: expected {entry['row_count']}, got {row_count}"
             )
+        if not is_nih:
+            d_rec = daims_by_slug[inst.slug]
+            if observed_legacy_n != d_rec["legacy_02_05_awards"] or observed_daims_n != d_rec["daims_f001_f002_awards"]:
+                raise ManifestError(
+                    f"DAIMS metadata disagrees with pinned Award Type distribution for {inst.slug}: "
+                    f"manifest=(legacy={d_rec['legacy_02_05_awards']}, daims={d_rec['daims_f001_f002_awards']}) "
+                    f"vs pinned_rows=(legacy={observed_legacy_n}, daims={observed_daims_n})"
+                )
+
     return manifest
 
 

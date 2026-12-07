@@ -6,7 +6,7 @@ from dataclasses import dataclass
 NIH_REPORTER_ENDPOINT = "https://api.reporter.nih.gov/v2/projects/search"
 USASPENDING_ENDPOINT = "https://api.usaspending.gov/api/v2/search/spending_by_award/"
 USASPENDING_COUNT_ENDPOINT = "https://api.usaspending.gov/api/v2/search/spending_by_award_count/"
-USER_AGENT = "FederalHealthGrantAuditWarehouse/0.2 (robertlane@fastmail.com)"
+USER_AGENT = "FederalHealthGrantAuditWarehouse/0.3 (robertlane@fastmail.com)"
 
 FISCAL_YEARS: tuple[int, ...] = (2022, 2023, 2024, 2025)
 USASPENDING_WINDOW_START = "2021-10-01"
@@ -17,13 +17,39 @@ USASPENDING_FY_WINDOWS: tuple[tuple[str, str], ...] = (
     ("2023-10-01", "2024-09-30"),
     ("2024-10-01", "2025-09-30"),
 )
-# Legacy FABS grant/cooperative-agreement codes (02-05) and 2026 DAIMS assistance codes (F001, F002).
+
+# USASpending comparison scope: HHS / NIH federal assistance grants and cooperative agreements only.
+USASPENDING_EXPECTED_AGENCY = "Department of Health and Human Services"
+USASPENDING_EXPECTED_SUB_AGENCY = "National Institutes of Health"
 LEGACY_ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = ("02", "03", "04", "05")
 DAIMS_ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = ("F001", "F002")
 ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = (
     *LEGACY_ASSISTANCE_AWARD_TYPE_CODES,
     *DAIMS_ASSISTANCE_AWARD_TYPE_CODES,
 )
+
+# Returned USASpending "Award Type" strings corresponding to legacy (02-05) vs. DAIMS (F001/F002) assistance awards.
+USASPENDING_LEGACY_AWARD_TYPES: frozenset[str] = frozenset(
+    {
+        "PROJECT GRANT (B)",
+        "COOPERATIVE AGREEMENT (B)",
+        "BLOCK GRANT (A)",
+        "FORMULA GRANT (A)",
+    }
+)
+USASPENDING_DAIMS_AWARD_TYPES: frozenset[str] = frozenset(
+    {
+        "GRANT",
+        "COOPERATIVE AGREEMENT",
+    }
+)
+USASPENDING_ALLOWED_AWARD_TYPES: frozenset[str] = (
+    USASPENDING_LEGACY_AWARD_TYPES | USASPENDING_DAIMS_AWARD_TYPES
+)
+
+# NIH activity codes representing R&D contracts (N01, N02) and Other Transactions (OT2),
+# which are outside the USASpending grant & cooperative-agreement comparison scope.
+NIH_NON_GRANT_COMPARISON_ACTIVITY_CODES: tuple[str, ...] = ("N01", "N02", "OT2")
 
 NIH_PAGE_LIMIT = 500
 USASPENDING_PAGE_LIMIT = 100

@@ -1,4 +1,4 @@
-"""DuckDB relational warehouse, cross-system federal grant screening, and automated SQL tie-out tests."""
+"""DuckDB relational warehouse, scope-aligned grant screening, and automated SQL tie-out controls."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,7 +9,11 @@ from typing import Any
 import duckdb
 
 from .hydrate import DEFAULT_MANIFEST, DEFAULT_RAW_DIR, verify_raw_sources
-from .sources import INSTITUTIONS, INSTITUTIONS_BY_SLUG
+from .sources import (
+    INSTITUTIONS,
+    INSTITUTIONS_BY_SLUG,
+    NIH_NON_GRANT_COMPARISON_ACTIVITY_CODES,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = REPO_ROOT / "data/warehouse/grant_audit.duckdb"
@@ -20,16 +24,23 @@ CLEAN_FY2022_START = "2021-10-01"
 # reporting-lag buffer beyond the standard 2 CFR 200.344 120-day prime-recipient closeout period.
 PAST_END_CUTOFF = "2026-06-30"
 AGED_ZERO_OUTLAY_START_CUTOFF = "2024-09-30"
-# NIH Grants Policy Statement / 2 CFR 200.414 caps training/career F&A at 8% of MTDC (MTDC <= Direct Costs);
-# 8.05% of reported direct costs is this project's conservative screening threshold.
+# Project's exploratory review threshold on reported indirect/direct costs (under NIH GPS 8% of MTDC
+# policy for institutional training and career development; individual fellowships F30-F33 follow
+# separate institutional-allowance policy and report $0 indirect costs).
 FA_SCREENING_THRESHOLD_PCT = 8.05
+NIH_GPS_POLICY_URL = "https://grants.nih.gov/grants/policy/nihgps/nihgps_2024.pdf#page=169"
 
-TRAINING_CAREER_CODES = (
-    "T32", "T34", "T35", "T90", "TL1",
-    "F30", "F31", "F32", "F33",
+INSTITUTIONAL_TRAINING_CODES: tuple[str, ...] = ("T32", "T34", "T35", "T90", "TL1")
+INDIVIDUAL_FELLOWSHIP_CODES: tuple[str, ...] = ("F30", "F31", "F32", "F33")
+CAREER_DEVELOPMENT_CODES: tuple[str, ...] = (
     "K01", "K08", "K12", "K22", "K23", "K24", "K25", "K99", "KL2",
 )
-RESEARCH_STANDARD_CODES = (
+TRAINING_CAREER_CODES: tuple[str, ...] = (
+    *INSTITUTIONAL_TRAINING_CODES,
+    *INDIVIDUAL_FELLOWSHIP_CODES,
+    *CAREER_DEVELOPMENT_CODES,
+)
+RESEARCH_STANDARD_CODES: tuple[str, ...] = (
     "R01", "R21", "R35", "R37", "R03",
     "U01", "U19", "U54", "P01", "P30", "P50",
     "UM1", "UL1", "UG3", "UH3", "RM1", "DP1", "DP2",
@@ -70,7 +81,7 @@ def build_warehouse(
     manifest_path: Path = DEFAULT_MANIFEST,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any]]:
-    """Verify raw SHA-256 manifest, ingest all 12 JSONL files into DuckDB, quarantine out-of-cohort rows, and materialize marts."""
+    """Verify raw SHA-256 manifest, ingest all 12 JSONL files, quarantine out-of-cohort rows, align grant scope, and materialize marts."""
     manifest = verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path)
     raw_dir = raw_dir.resolve()
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -298,10 +309,14 @@ def build_warehouse(
         """
     )
 
+    inst_train_in = ", ".join(f"'{c}'" for c in INSTITUTIONAL_TRAINING_CODES)
+    fellow_in = ", ".join(f"'{c}'" for c in INDIVIDUAL_FELLOWSHIP_CODES)
+    career_in = ", ".join(f"'{c}'" for c in CAREER_DEVELOPMENT_CODES)
     train_in = ", ".join(f"'{c}'" for c in TRAINING_CAREER_CODES)
     res_in = ", ".join(f"'{c}'" for c in RESEARCH_STANDARD_CODES)
+    non_grant_in = ", ".join(f"'{c}'" for c in NIH_NON_GRANT_COMPARISON_ACTIVITY_CODES)
 
-    # 4. Staged NIH Projects (verified in-cohort rows only, deduplicated deterministically by appl_id, keyed by verified row_primary_uei)
+    # 4. Staged NIH Projects (verified in-cohort rows only, keyed by verified row_primary_uei)
     conn.execute(
         f"""
         CREATE TABLE stg_nih_projects AS
@@ -324,6 +339,17 @@ def build_warehouse(
                 WHEN UPPER(TRIM(COALESCE(activity_code, ''))) IN ({res_in}) THEN 'RESEARCH_STANDARD'
                 ELSE 'OTHER'
             END AS mechanism_class,
+            CASE
+                WHEN UPPER(TRIM(COALESCE(activity_code, ''))) IN ({inst_train_in}) THEN 'INSTITUTIONAL_TRAINING_T'
+                WHEN UPPER(TRIM(COALESCE(activity_code, ''))) IN ({career_in}) THEN 'CAREER_DEVELOPMENT_K'
+                WHEN UPPER(TRIM(COALESCE(activity_code, ''))) IN ({fellow_in}) THEN 'INDIVIDUAL_FELLOWSHIP_F'
+                ELSE 'OTHER'
+            END AS fa_policy_subgroup,
+            CASE
+                WHEN UPPER(TRIM(COALESCE(activity_code, ''))) IN ('N01', 'N02') THEN 'OUT_OF_COMPARISON_SCOPE_CONTRACT'
+                WHEN UPPER(TRIM(COALESCE(activity_code, ''))) = 'OT2' THEN 'OUT_OF_COMPARISON_SCOPE_OT'
+                ELSE 'COMPARABLE_GRANT_OR_COOP'
+            END AS comparison_scope,
             fiscal_year,
             award_amount,
             direct_cost_amt,
@@ -353,8 +379,8 @@ def build_warehouse(
         """
     )
 
-    # 5. Fact table: NIH Core Award grain (recipient_uei, fain) across FY 2022–2025
-    # Exclude subproject rows from parent summation to avoid double-counting P01/P30/U54 parent totals.
+    # 5. Fact table: Full in-cohort NIH Core Award grain (recipient_uei, fain) across FY 2022–2025
+    # Excludes subproject rows from parent summation to avoid double-counting P01/P30/U54 centers.
     conn.execute(
         f"""
         CREATE TABLE fct_nih_core_award_fy22_25 AS
@@ -369,6 +395,11 @@ def build_warehouse(
             MAX(fiscal_year) AS max_fy,
             ANY_VALUE(activity_code) AS primary_activity_code,
             ANY_VALUE(mechanism_class) AS primary_mechanism_class,
+            CASE
+                WHEN MAX(CASE WHEN activity_code IN ('N01', 'N02') THEN 1 ELSE 0 END) = 1 THEN 'OUT_OF_COMPARISON_SCOPE_CONTRACT'
+                WHEN MAX(CASE WHEN activity_code = 'OT2' THEN 1 ELSE 0 END) = 1 THEN 'OUT_OF_COMPARISON_SCOPE_OT'
+                ELSE 'COMPARABLE_GRANT_OR_COOP'
+            END AS comparison_scope,
             ANY_VALUE(admin_ic) AS primary_admin_ic,
             ANY_VALUE(dept_type) AS primary_dept_type,
             MIN(project_start_date) AS nih_project_start_date,
@@ -393,7 +424,37 @@ def build_warehouse(
         """
     )
 
-    # 6. Staged USASpending Awards (verified in-cohort rows, deduplicated to (recipient_uei, fain), explicit UNKNOWN_START_DATE cohort)
+    # 5b. Dedicated table for in-cohort NIH R&D contracts (N01/N02) and Other Transactions (OT2)
+    # excluded from the grant & cooperative-agreement cross-system comparison scope
+    conn.execute(
+        f"""
+        CREATE TABLE nih_out_of_comparison_scope_awards AS
+        SELECT
+            f.institution_slug,
+            d.display_name AS institution_name,
+            d.state,
+            f.recipient_uei,
+            f.fain,
+            f.primary_activity_code AS activity_code,
+            f.comparison_scope,
+            f.n_parent_records,
+            f.min_fy,
+            f.max_fy,
+            f.nih_fy22_25_award_amount,
+            f.sample_project_title,
+            CASE
+                WHEN f.primary_activity_code IN ('N01', 'N02')
+                THEN 'NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)'
+                ELSE 'NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)'
+            END AS exclusion_reason
+        FROM fct_nih_core_award_fy22_25 f
+        JOIN dim_institution d ON d.institution_slug = f.institution_slug
+        WHERE f.primary_activity_code IN ({non_grant_in})
+        ORDER BY f.institution_slug ASC, f.nih_fy22_25_award_amount DESC, f.fain ASC;
+        """
+    )
+
+    # 6. Staged USASpending Awards (verified in-cohort grant & cooperative-agreement awards)
     conn.execute(
         f"""
         CREATE TABLE stg_usaspending_awards AS
@@ -445,11 +506,17 @@ def build_warehouse(
         """
     )
 
-    # 7. Mart 1: Cross-System Grant Screening Mart (USASpending cumulative obligations/outlays vs. NIH FY22-25 parent awards)
+    # 7. Mart 1: Scope-Aligned Grant & Cooperative-Agreement Screening Mart
+    # Joins USASpending grants/coops against comparable NIH grants/coops (excluding N01/N02 contracts & OT2 OT).
     conn.execute(
         f"""
         CREATE TABLE mart_grant_reconciliation AS
-        WITH joined AS (
+        WITH nih_comparable AS (
+            SELECT *
+            FROM fct_nih_core_award_fy22_25
+            WHERE comparison_scope = 'COMPARABLE_GRANT_OR_COOP'
+        ),
+        joined AS (
             SELECT
                 COALESCE(u.recipient_uei, n.recipient_uei) AS recipient_uei,
                 COALESCE(u.institution_slug, n.institution_slug) AS institution_slug,
@@ -489,7 +556,7 @@ def build_warehouse(
                 ) AS award_cohort_period,
                 ROUND(COALESCE(u.usa_award_amount, 0.0) - COALESCE(n.nih_fy22_25_award_amount, 0.0), 2) AS usa_minus_nih_diff
             FROM stg_usaspending_awards u
-            FULL OUTER JOIN fct_nih_core_award_fy22_25 n
+            FULL OUTER JOIN nih_comparable n
                 ON u.recipient_uei = n.recipient_uei AND u.fain = n.fain
         )
         SELECT
@@ -530,18 +597,19 @@ def build_warehouse(
                 WHEN j.usa_total_outlays > j.usa_award_amount + 1.0 THEN 'OVER_OUTLAYED_NEGATIVE_BALANCE'
                 WHEN j.usa_award_amount >= 250000.0 AND j.usa_start_date <= DATE '{AGED_ZERO_OUTLAY_START_CUTOFF}' AND j.usa_total_outlays = 0.0
                     THEN 'AGED_ZERO_OUTLAY'
+                WHEN j.usa_end_date IS NULL THEN 'MISSING_END_DATE_NO_CUTOFF_TEST'
                 WHEN j.usa_end_date < DATE '{PAST_END_CUTOFF}' AND (j.usa_award_amount - j.usa_total_outlays) >= 50000.0
                      AND j.usa_award_amount > 0 AND (j.usa_total_outlays / j.usa_award_amount) < 0.85
                     THEN 'PAST_END_UNLIQUIDATED'
-                WHEN j.usa_end_date < DATE '{PAST_END_CUTOFF}' THEN 'CLOSED_NORMAL_LIQUIDATION'
-                ELSE 'ACTIVE_IN_PERIOD'
+                WHEN j.usa_end_date < DATE '{PAST_END_CUTOFF}' THEN 'PAST_CUTOFF_NO_LIQUIDATION_FLAG'
+                ELSE 'END_DATE_ON_OR_AFTER_CUTOFF'
             END AS outlay_audit_status
         FROM joined j
         JOIN dim_institution d ON d.institution_slug = j.institution_slug;
         """
     )
 
-    # 8. Mart 2: 2 CFR 200.414 / NIH 8% MTDC F&A Screening Mart (Project-year parent awards with positive direct costs)
+    # 8. Mart 2: NIH F&A Exploratory Screening Mart (In-cohort non-subproject parent rows with positive direct costs)
     conn.execute(
         f"""
         CREATE TABLE mart_fa_compliance_audit AS
@@ -555,6 +623,7 @@ def build_warehouse(
             s.project_num,
             s.activity_code,
             s.mechanism_class,
+            s.fa_policy_subgroup,
             s.fiscal_year,
             s.dept_type,
             s.admin_ic,
@@ -577,7 +646,7 @@ def build_warehouse(
 
 
 def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
-    """Run deterministic SQL integrity, cohort-attribution, row-conservation, and source-to-mart $0.00 tie-out checks."""
+    """Run deterministic SQL integrity, quarantine, scope-alignment, and independent source-to-mart $0.00 controls."""
     results: list[SqlTestResult] = []
 
     def check(name: str, passed: bool, detail: str) -> None:
@@ -592,7 +661,7 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
     ).fetchone()[0]
     check("unique_mart_reconciliation_pk", dup_recon == 0, f"duplicate (uei, fain) count={dup_recon}")
 
-    # 2. Raw-to-staged + quarantine conservation (ensures no silent drops or out-of-cohort UEI attribution)
+    # 2. Raw-to-staged + quarantine conservation (NIH)
     raw_nih_cnt, raw_nih_parent_usd = conn.execute(
         "SELECT COUNT(*), ROUND(SUM(CASE WHEN subproject_id IS NULL THEN COALESCE(award_amount, 0.0) ELSE 0.0 END), 2) FROM raw_nih_projects"
     ).fetchone()
@@ -610,7 +679,25 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
         f"raw={raw_nih_cnt} == staged({stg_nih_cnt}) + quarantined({q_nih_cnt}); quarantined parent=${q_nih_parent_usd:,.2f}, diff=${usd_diff:,.2f}",
     )
 
-    # 3. Every staged/mart recipient_uei must match dim_institution.uei
+    # 3. Full in-cohort NIH parent awards == Comparable grant/coop mart + Out-of-comparison-scope (N01/N02/OT2)
+    full_nih_keys, full_nih_usd = conn.execute(
+        "SELECT COUNT(*), ROUND(SUM(nih_fy22_25_award_amount), 2) FROM fct_nih_core_award_fy22_25"
+    ).fetchone()
+    comp_nih_keys, comp_nih_usd = conn.execute(
+        "SELECT COUNT(*), ROUND(SUM(nih_fy22_25_award_amount), 2) FROM mart_grant_reconciliation WHERE in_nih_reporter"
+    ).fetchone()
+    excl_keys, excl_usd = conn.execute(
+        "SELECT COUNT(*), ROUND(COALESCE(SUM(nih_fy22_25_award_amount), 0.0), 2) FROM nih_out_of_comparison_scope_awards"
+    ).fetchone()
+    scope_keys_ok = full_nih_keys == (comp_nih_keys + excl_keys)
+    scope_diff = abs(round((full_nih_usd or 0.0) - ((comp_nih_usd or 0.0) + (excl_usd or 0.0)), 2))
+    check(
+        "nih_in_cohort_to_comparable_plus_scope_exclusion_tieout",
+        scope_keys_ok and scope_diff < 0.01,
+        f"full in-cohort=${full_nih_usd:,.2f} ({full_nih_keys} keys) == comparable=${comp_nih_usd:,.2f} ({comp_nih_keys} keys) + out-of-scope N01/N02/OT2=${excl_usd:,.2f} ({excl_keys} keys) (diff=${scope_diff:,.2f})",
+    )
+
+    # 4. Every staged/mart recipient_uei must match dim_institution.uei
     bad_uei = conn.execute(
         """
         SELECT COUNT(*) FROM mart_grant_reconciliation m
@@ -620,17 +707,19 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
     ).fetchone()[0]
     check("cohort_uei_attribution_integrity", bad_uei == 0, f"mismatched mart UEI rows={bad_uei}")
 
-    # 4. Exact $0.00 source-to-mart tie-out: NIH in-cohort parent awards -> reconciliation mart
-    nih_fct_sum = conn.execute("SELECT ROUND(SUM(nih_fy22_25_award_amount), 2) FROM fct_nih_core_award_fy22_25").fetchone()[0]
+    # 5. Exact $0.00 independent source-to-mart tie-out: Comparable NIH parent awards -> reconciliation mart
+    nih_comp_fct_sum = conn.execute(
+        "SELECT ROUND(SUM(nih_fy22_25_award_amount), 2) FROM fct_nih_core_award_fy22_25 WHERE comparison_scope = 'COMPARABLE_GRANT_OR_COOP'"
+    ).fetchone()[0]
     nih_mart_sum = conn.execute("SELECT ROUND(SUM(nih_fy22_25_award_amount), 2) FROM mart_grant_reconciliation").fetchone()[0]
-    nih_diff = abs(round((nih_fct_sum or 0.0) - (nih_mart_sum or 0.0), 2))
+    nih_diff = abs(round((nih_comp_fct_sum or 0.0) - (nih_mart_sum or 0.0), 2))
     check(
-        "dollar_tieout_nih_source_to_mart",
+        "dollar_tieout_nih_comparable_source_to_mart",
         nih_diff < 0.01,
-        f"NIH in-cohort fct=${nih_fct_sum:,.2f} vs mart=${nih_mart_sum:,.2f} (diff=${nih_diff:,.2f})",
+        f"NIH comparable fct=${nih_comp_fct_sum:,.2f} vs mart=${nih_mart_sum:,.2f} (diff=${nih_diff:,.2f})",
     )
 
-    # 5. Exact $0.00 source-to-mart tie-out: USASpending obligations -> reconciliation mart
+    # 6. Exact $0.00 independent source-to-mart tie-out: USASpending obligations -> reconciliation mart
     usa_stg_sum = conn.execute("SELECT ROUND(SUM(usa_award_amount), 2) FROM stg_usaspending_awards").fetchone()[0]
     usa_mart_sum = conn.execute("SELECT ROUND(SUM(usa_award_amount), 2) FROM mart_grant_reconciliation").fetchone()[0]
     usa_diff = abs(round((usa_stg_sum or 0.0) - (usa_mart_sum or 0.0), 2))
@@ -640,8 +729,7 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
         f"USASpending stg=${usa_stg_sum:,.2f} vs mart=${usa_mart_sum:,.2f} (diff=${usa_diff:,.2f})",
     )
 
-    # 6. NIH reported component bound: award_amount never exceeds direct + indirect + $2;
-    #    negative net-to-components gaps (award_amount < direct + indirect - $2) are flagged as observations for review.
+    # 7. NIH reported component bound: award_amount never exceeds direct + indirect + $2
     pos_excess = conn.execute(
         "SELECT COUNT(*) FROM stg_nih_projects WHERE direct_plus_indirect_diff IS NOT NULL AND direct_plus_indirect_diff > 2.0"
     ).fetchone()[0]
@@ -654,19 +742,26 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
         f"positive excess (>+$2)={pos_excess}; negative net-to-components gaps (<-$2, requiring review)={neg_gaps}",
     )
 
-    # 7. Mutually exclusive complete classification
+    # 8. Mutually exclusive complete classification & zero out-of-scope N01/N02/OT2 leaked into comparison mart
     null_status = conn.execute(
         "SELECT COUNT(*) FROM mart_grant_reconciliation WHERE reconciliation_status IS NULL OR outlay_audit_status IS NULL OR award_cohort_period IS NULL"
     ).fetchone()[0]
-    check("complete_mutually_exclusive_status", null_status == 0, f"null status rows={null_status}")
+    leaked_non_grant = conn.execute(
+        "SELECT COUNT(*) FROM mart_grant_reconciliation WHERE primary_activity_code IN ('N01', 'N02', 'OT2')"
+    ).fetchone()[0]
+    check(
+        "complete_mutually_exclusive_status",
+        null_status == 0 and leaked_non_grant == 0,
+        f"null status rows={null_status}; leaked N01/N02/OT2 rows={leaked_non_grant}",
+    )
 
-    # 8. Zero fake zero outlays: rows with outlay_reported_flag = FALSE must have NULL usa_total_outlays
+    # 9. Zero fake zero outlays: rows with outlay_reported_flag = FALSE must have NULL usa_total_outlays
     bad_null_outlay = conn.execute(
         "SELECT COUNT(*) FROM mart_grant_reconciliation WHERE NOT outlay_reported_flag AND usa_total_outlays IS NOT NULL"
     ).fetchone()[0]
     check("preserve_null_vs_zero_outlays", bad_null_outlay == 0, f"inconsistent null outlay flags={bad_null_outlay}")
 
-    # 9. Pre-FY2022 legacy AND unknown-start awards strictly excluded from DATA Act outlay delinquency flags
+    # 10. Pre-FY2022 legacy AND unknown-start awards strictly excluded from DATA Act outlay delinquency flags
     leaked_excluded = conn.execute(
         """
         SELECT COUNT(*) FROM mart_grant_reconciliation
@@ -676,7 +771,7 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
     ).fetchone()[0]
     check("enforce_fy2022_data_act_outlay_cutoff", leaked_excluded == 0, f"leaked pre-FY22/unknown-start outlay flags={leaked_excluded}")
 
-    # 10. All 6 institutions populated in both NIH RePORTER and USASpending
+    # 11. All 6 institutions populated in both NIH RePORTER and USASpending
     inst_both = conn.execute(
         """
         SELECT COUNT(*) FROM (

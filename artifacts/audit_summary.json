@@ -1,9 +1,9 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.1.0",
   "license_notice": "Official U.S. government public-domain data (17 U.S.C. \u00a7 105) from NIH RePORTER and USASpending.gov; zero synthetic data.",
-  "tieout_summary_note": "Both source totals tie to the warehouse at $0.00 variance. The cross-source differences are screened for review.",
-  "data_scope_note": "100% real U.S. federal public-domain grant records retrieved directly from NIH RePORTER API v2 (FY 2022\u2013FY 2025) and USASpending.gov API v2 (HHS/NIH assistance awards with actions in FY 2022\u2013FY 2025 across codes 02\u201305 and F001/F002) for 6 major U.S. academic medical centers. Out-of-cohort rows whose organization/UEI disagrees with the configured 6-AMC cohort are quarantined with full provenance retained. Outlay liquidation screening is restricted to awards with verified start dates on or after 2021-10-01; pre-FY 2022 legacy awards and unknown-start-date awards are excluded separately.",
-  "reproducibility_note": "From pinned raw extracts, audit_summary.json, AUDIT_REPORT.md, and grant_reconciliation_mart.csv reproduce byte for byte (with FAIN as final tie-breaker sort key). federal_grant_audit_workpaper.xlsx reproduces identically across all 7 sheets, cells, and formulas while ZIP/workbook timestamp metadata differs per write.",
+  "tieout_summary_note": "Each source ties to the warehouse at $0.00 variance. Cross-source differences are screened for review.",
+  "data_scope_note": "100% real U.S. federal public-domain grant records retrieved directly from NIH RePORTER API v2 (FY 2022\u2013FY 2025) and USASpending.gov API v2 (HHS/NIH grants and cooperative agreements across codes 02\u201305 and F001/F002 with actions in FY 2022\u2013FY 2025) for 6 major U.S. academic medical centers. Out-of-cohort rows whose UEI/organization disagrees with the 6-AMC cohort are quarantined, and NIH R&D contracts (N01/N02) and Other Transactions (OT2) are disclosed separately as outside the grant/cooperative-agreement comparison scope.",
+  "reproducibility_note": "From pinned raw extracts, audit_summary.json, AUDIT_REPORT.md, and grant_reconciliation_mart.csv reproduce byte for byte (with FAIN as final tie-breaker sort key). federal_grant_audit_workpaper.xlsx reproduces identically across all 7 sheets, cells, formulas, and formatting while ZIP/workbook timestamp metadata differs per write.",
   "warehouse_scale": {
     "pinned_source_files": 12,
     "raw_nih_project_rows": 28989,
@@ -13,8 +13,8 @@
     "quarantined_usaspending_out_of_cohort_rows": 0,
     "staged_usaspending_unique_fains": 12636,
     "total_raw_rows": 41625,
-    "sql_tests_passed": 11,
-    "sql_tests_total": 11
+    "sql_tests_passed": 12,
+    "sql_tests_total": 12
   },
   "quarantine_summary": {
     "nih_quarantined_row_count": 3,
@@ -78,6 +78,763 @@
       }
     ]
   },
+  "comparison_scope_exclusions": {
+    "full_in_cohort_nih_keys": 9959,
+    "full_in_cohort_nih_obligations_usd": 13260294309.0,
+    "comparable_nih_keys": 9911,
+    "comparable_nih_obligations_usd": 13096315197.0,
+    "excluded_contract_keys": 41,
+    "excluded_contract_obligations_usd": 147124144.0,
+    "excluded_ot_keys": 7,
+    "excluded_ot_obligations_usd": 16854968.0,
+    "total_excluded_keys": 48,
+    "total_excluded_nih_obligations_usd": 163979112.0,
+    "by_activity_code": [
+      {
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_keys": 32,
+        "n_parent_rows": 131,
+        "obligations_usd": 133341872.0
+      },
+      {
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_keys": 9,
+        "n_parent_rows": 17,
+        "obligations_usd": 13782272.0
+      },
+      {
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_keys": 7,
+        "n_parent_rows": 14,
+        "obligations_usd": 16854968.0
+      }
+    ],
+    "excluded_awards": [
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N93021C00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 13,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 20880590.0,
+        "sample_project_title": "CENTERS OF EXCELLENCE FOR INFLUENZA RESEARCH AND RESPONSE: UNIVERSAL INFLUENZA VACCINE RESEARCH ACTIVITIES",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "26820170000",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 22,
+        "min_fy": 2022,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 16359370.0,
+        "sample_project_title": "CIDR \u2013 IDENTIFICATION OF MODIFIERS OF 22Q11.2 DELETION SYNDROME BY WHOLE GENOME SEQUENCING IN BLOOD DNA (MORROW)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N93020C00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 12803102.0,
+        "sample_project_title": "Patient Safety Monitoring in International Laboratories (SMILE)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N92024D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 10,
+        "min_fy": 2024,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 10443705.0,
+        "sample_project_title": "HIGH THROUGHPUT GENOTYPING AND DNA SEQUENCING FOR STUDYING THE GENETIC CONTRIBUTIONS TO HUMAN HEALTH AND DISEASE -WHOLE GENOME SEQUENCING (30X) FOR NHGRI (QUINLAN)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N92022D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 6,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 4714816.0,
+        "sample_project_title": "THE ATHEROSCLEROSIS RISK IN COMMUNITIES (ARIC) STUDY - FIELD CENTER - TASK ORDER 01, TASK AREA A",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "OT2OD040418",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 1,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 3861440.0,
+        "sample_project_title": "Boston Birth Cohort - Autism Data Science Initiative (BBC-ADSI)",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N93019D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 2,
+        "min_fy": 2023,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 3418636.0,
+        "sample_project_title": "A STUDY TO ASSESS EFFICACY, SAFTETY AND PHARMACOKINETICS OF EYU688 IN HEALTHY PARTICIPANTS CHALLENGED WITH DENGUE SEROTYPE 2",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N92020D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 2085601.0,
+        "sample_project_title": "Task Area A shall encompass annual follow-up of cohort members, clinical events investigations, study operations, and data analysis and manuscript writing. If implemented, Task A.1 will provide fundin",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "OT2HD107543",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 1,
+        "min_fy": 2022,
+        "max_fy": 2022,
+        "nih_fy22_25_award_amount": 1979793.0,
+        "sample_project_title": "Project Safe Schools: Re-opening schools SAFELY for Native American youth",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N92023P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2023,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 749068.0,
+        "sample_project_title": "EXPANDING THE GENOMIC DATA SCIENCE COMMUNITY NETWORK FOR NHGRI.",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N92025D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 442627.0,
+        "sample_project_title": "MULTI-ETHNIC STUDY OF ATHEROSCLEROSIS (MESA)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "OT2CA297504",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 1,
+        "min_fy": 2024,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 281874.0,
+        "sample_project_title": "Understand the mechanisms through which genetics, biology, and social determinants affect cancer risk and outcomes in diverse populations, to motivate interventions to reduce cancer inequities",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N94021D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 138807.0,
+        "sample_project_title": "NIAAA Medications Development Clinical Investigations Network for the Treatment of Alcohol Use Disorder ",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N95024P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 124996.0,
+        "sample_project_title": "NINDS SCIENTIFIC RESEARCH PREPARATORY SUMMER COURSE PROGRAM - AMERICAN INDIAN/ALASKA NATIVE (AI/AN)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N94020D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2023,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 16122.0,
+        "sample_project_title": "CCTN-CONTRACEPTIVE DEVELOPMENT PROGRAM-NICHD CONTRACEPTIVE CLINICAL TRIALS NETWORK-FEMALE SITES-CORE FUNCTION ACTIVITIES",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "state": "MD",
+        "recipient_uei": "FTMTDMBR29C7",
+        "fain": "75N93024D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2024,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 2500.0,
+        "sample_project_title": "Pre-Clinical Models of Infectious Diseases",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "mdanderson",
+        "institution_name": "UT MD Anderson Cancer Center",
+        "state": "TX",
+        "recipient_uei": "S3GMKS8ELA16",
+        "fain": "75N91019D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 6,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 5886058.0,
+        "sample_project_title": "PREVENT Cancer Preclinical Drug Development Program: Preclinical Efficacy and Intermediate Endpoint Biomarkers-- Targeting the PARP Pathway for the Prevention of Breast Cancer",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "mdanderson",
+        "institution_name": "UT MD Anderson Cancer Center",
+        "state": "TX",
+        "recipient_uei": "S3GMKS8ELA16",
+        "fain": "75N91024D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2024,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 1246808.0,
+        "sample_project_title": "TO Title: Contract Orientation & Kickoff Meeting for Preclinical Services for PREVENTBase IDIQ Title: PREVENT Cancer Preclinical Drug Development Program: Preclinical Efficacy and Intermediate End",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "mdanderson",
+        "institution_name": "UT MD Anderson Cancer Center",
+        "state": "TX",
+        "recipient_uei": "S3GMKS8ELA16",
+        "fain": "26120120003",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 2,
+        "min_fy": 2022,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 444051.0,
+        "sample_project_title": "OTHER FUNCTIONS - CANCER PREVENTION AGENT DEVELOPMENT PROGRAM: EARLY PHASE CLINICAL RESEARCH",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "state": "CA",
+        "recipient_uei": "KMH5K9V7S518",
+        "fain": "26120180003",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 19467410.0,
+        "sample_project_title": "SEER CORE INFRASTRUCTURE SUPPORT",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "state": "CA",
+        "recipient_uei": "KMH5K9V7S518",
+        "fain": "75N92025D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 2,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 7234660.0,
+        "sample_project_title": "SUBPOPULATIONS AND INTERMEDIATE OUTCOMES IN COPD (SPIROMICS) III - SPIROMICS - TASK AREA B",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "state": "CA",
+        "recipient_uei": "KMH5K9V7S518",
+        "fain": "OT2CA278665",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 6721823.0,
+        "sample_project_title": "PROMINENT - UCSF",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "state": "CA",
+        "recipient_uei": "KMH5K9V7S518",
+        "fain": "OT2CA297383",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 2,
+        "min_fy": 2024,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 381988.0,
+        "sample_project_title": "MATCHMAKERS - Solving T-cell receptor recognition and design via integrated high-throughput screening and structural, functional and computational approaches",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "state": "CA",
+        "recipient_uei": "KMH5K9V7S518",
+        "fain": "75N94020D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2023,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 28626.0,
+        "sample_project_title": "CCTN-CONTRACEPTIVE DEVELOPMENT PROGRAM, FEMAILE SITES-CORE FUNCTION ACTIVITIES",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "state": "CA",
+        "recipient_uei": "KMH5K9V7S518",
+        "fain": "75N93024D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2024,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 2500.0,
+        "sample_project_title": "Pre-Clinical Models of Infectious Diseases",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "state": "MI",
+        "recipient_uei": "GNJ7BBP73WE9",
+        "fain": "75N92024D00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 2,
+        "min_fy": 2024,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 10031948.0,
+        "sample_project_title": "NHLBI TRANS-OMICS FOR PRECISION MEDICINE (TOPMED) INFORMATICS RESEARCH CENTER (IRC)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "state": "MI",
+        "recipient_uei": "GNJ7BBP73WE9",
+        "fain": "26820180000",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2022,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 9225361.0,
+        "sample_project_title": "TRANS-OMICS FOR PRECISION MEDICINE (TOPMED) INFORMATICS RESEARCH CENTER (IRC)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "state": "MI",
+        "recipient_uei": "GNJ7BBP73WE9",
+        "fain": "OT2OD038003",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 1,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 1983847.0,
+        "sample_project_title": "Co-designing Ethical Multimodal AI Systems for Mapping T1D Progression",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "state": "MI",
+        "recipient_uei": "GNJ7BBP73WE9",
+        "fain": "75N95019C00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 1176903.0,
+        "sample_project_title": "NATIONAL ADDICTION AND HIV DATA ARCHIVE PROGRAM. APRIL 1, 2019 - MARCH 31, 2020. N01DA-19-5587.",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "state": "MI",
+        "recipient_uei": "GNJ7BBP73WE9",
+        "fain": "75N95024C00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 1086994.0,
+        "sample_project_title": "NATIONAL ADDICTION AND HEALTH DATA ARCHIVE PROGRAM",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N92022D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 6,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 5086390.0,
+        "sample_project_title": "THE ATHEROSCLEROSIS RISK IN COMMUNITIES (ARIC) STUDY - FIELD CENTER - TASK ORDER 01, TASK AREA A",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N94022C00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 2852434.0,
+        "sample_project_title": "CHEMICAL SYNTHESIS FACILITY ",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "27520180000",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 2,
+        "min_fy": 2022,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 2204388.0,
+        "sample_project_title": "COLLABORATIVE PERINATAL PROJECT IN OBESITY GENOME-WIDE ASSOCIATION STUDIES",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N92020D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 2186914.0,
+        "sample_project_title": "Task Area A shall encompass annual follow-up of cohort members, clinical events investigations, study operations, and data analysis and manuscript writing. If implemented, Task A.1 will provide fundin",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N92023D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2023,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 1659644.0,
+        "sample_project_title": "CORONARY ARTERY RISK DEVELOPMENT IN YOUNG ADULTS (CARDIA) STUDY - UNIVERSITY OF MINNESOTA FIELD CENTER.",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N91022P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 5,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 1225349.0,
+        "sample_project_title": "ANNUAL LICENSE FOR ACCESS TO NDSR SOFTWARE ",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N95019D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2023,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 891033.0,
+        "sample_project_title": "SYNTHETIC CHEMISTRY SUPPORT FOR THE TDB MEDICINAL CHEMISTRY TEAM",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N92025D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2025,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 523696.0,
+        "sample_project_title": "MULTI-ETHNIC STUDY OF ATHEROSCLEROSIS (MESA)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "26820180000",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2022,
+        "max_fy": 2022,
+        "nih_fy22_25_award_amount": 501482.0,
+        "sample_project_title": "CARDIA MINNEAPOLIS FC - TASK AREA A OPY1 PERIOD OF PERFORMANCE: 07/01/2019 - 06/30/2020",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N94022P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 2,
+        "min_fy": 2022,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 249959.0,
+        "sample_project_title": "THE OBJECTIVE OF THIS CONTRACT IS TO PROVIDE AND MAINTAIN THE INFRASTRUCTURE FOR DISTRIBUTION OF LIVER TISSUES PREVIOUSLY COLLECTED BY THE CURRENT LIV",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "27520170000",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2022,
+        "max_fy": 2022,
+        "nih_fy22_25_award_amount": 121974.0,
+        "sample_project_title": "Liver Tissue and Cell Distribution System (LTCDS)",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N94024P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2024,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 69567.0,
+        "sample_project_title": "REGENTS OF THE UNIVERSITY OF MINNESOTA:1107499 [24-002026]",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N94022D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2022,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 65596.0,
+        "sample_project_title": "IDIQ BASE BIOMEDICAL ASSAY LABORATORY FOR THE DIVISION OF POPULATION HEALTH RESEARCH - PROJECT TRACKING AND CONSULTATION",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N91024P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2024,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 30000.0,
+        "sample_project_title": "Support for PUBLIC USE FOOD FREQUENCY QUESTIONNAIRE.",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "state": "MN",
+        "recipient_uei": "KABJZBBJ4B54",
+        "fain": "75N91023P00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 1,
+        "min_fy": 2023,
+        "max_fy": 2023,
+        "nih_fy22_25_award_amount": 29000.0,
+        "sample_project_title": "NCI RESEARCH LEVEL NUTRIENT AND FOOD GROUP DATABASE ",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "utsw",
+        "institution_name": "UT Southwestern Medical Center",
+        "state": "TX",
+        "recipient_uei": "YZJ6DKPM4W63",
+        "fain": "OT2CA278683",
+        "activity_code": "OT2",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_OT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 1644203.0,
+        "sample_project_title": "eDyNAmiC-TEXASSW",
+        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "utsw",
+        "institution_name": "UT Southwestern Medical Center",
+        "state": "TX",
+        "recipient_uei": "YZJ6DKPM4W63",
+        "fain": "75N95022C00",
+        "activity_code": "N02",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 3,
+        "min_fy": 2022,
+        "max_fy": 2024,
+        "nih_fy22_25_award_amount": 1272385.0,
+        "sample_project_title": "SUPPORT SERVICES FOR ASSESSING OUTCOMES OF HEALTH SYSTEM SUICIDE RISK SCREENING PROGRAMS",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      },
+      {
+        "institution_slug": "utsw",
+        "institution_name": "UT Southwestern Medical Center",
+        "state": "TX",
+        "recipient_uei": "YZJ6DKPM4W63",
+        "fain": "75N94021D00",
+        "activity_code": "N01",
+        "comparison_scope": "OUT_OF_COMPARISON_SCOPE_CONTRACT",
+        "n_parent_records": 4,
+        "min_fy": 2022,
+        "max_fy": 2025,
+        "nih_fy22_25_award_amount": 143074.0,
+        "sample_project_title": "NIAAA Medications Development Clinical Investigations Network for the Treatment of Alcohol Use Disorder ",
+        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+      }
+    ]
+  },
   "sql_tests": [
     {
       "name": "unique_stg_nih_appl_id",
@@ -95,14 +852,19 @@
       "detail": "raw=28989 == staged(28986) + quarantined(3); quarantined parent=$940,246.00, diff=$0.00"
     },
     {
+      "name": "nih_in_cohort_to_comparable_plus_scope_exclusion_tieout",
+      "passed": true,
+      "detail": "full in-cohort=$13,260,294,309.00 (9959 keys) == comparable=$13,096,315,197.00 (9911 keys) + out-of-scope N01/N02/OT2=$163,979,112.00 (48 keys) (diff=$0.00)"
+    },
+    {
       "name": "cohort_uei_attribution_integrity",
       "passed": true,
       "detail": "mismatched mart UEI rows=0"
     },
     {
-      "name": "dollar_tieout_nih_source_to_mart",
+      "name": "dollar_tieout_nih_comparable_source_to_mart",
       "passed": true,
-      "detail": "NIH in-cohort fct=$13,260,294,309.00 vs mart=$13,260,294,309.00 (diff=$0.00)"
+      "detail": "NIH comparable fct=$13,096,315,197.00 vs mart=$13,096,315,197.00 (diff=$0.00)"
     },
     {
       "name": "dollar_tieout_usaspending_source_to_mart",
@@ -117,7 +879,7 @@
     {
       "name": "complete_mutually_exclusive_status",
       "passed": true,
-      "detail": "null status rows=0"
+      "detail": "null status rows=0; leaked N01/N02/OT2 rows=0"
     },
     {
       "name": "preserve_null_vs_zero_outlays",
@@ -249,11 +1011,13 @@
     ]
   },
   "reconciliation_totals": {
-    "total_unique_fains": 13207,
+    "total_unique_fains": 13159,
+    "comparable_nih_keys": 9911,
     "matched_both_ledgers": 9388,
-    "nih_fy22_25_obligations_usd": 13260294309.0,
+    "nih_fy22_25_obligations_usd": 13096315197.0,
+    "full_in_cohort_nih_obligations_usd": 13260294309.0,
     "usaspending_obligations_usd": 31644284062.02,
-    "cross_source_window_difference_usd": 18383989753.02,
+    "cross_source_window_difference_usd": 18547968865.02,
     "exact_or_close_fy22_plus_count": 1558,
     "exact_or_close_pre_fy22_count": 45,
     "exact_or_close_unknown_start_count": 0,
@@ -284,8 +1048,8 @@
       },
       {
         "reconciliation_status": "REPORTER_ONLY_UNMATCHED",
-        "n_awards": 571,
-        "nih_fy22_25_obligations_usd": 662657243.0,
+        "n_awards": 523,
+        "nih_fy22_25_obligations_usd": 498678131.0,
         "usaspending_obligations_usd": 0.0
       },
       {
@@ -309,16 +1073,16 @@
       "state": "MD",
       "uei": "FTMTDMBR29C7",
       "peer_group": "Private AMC Peer",
-      "total_fains": 3321,
+      "total_fains": 3305,
       "matched_both_ledgers": 2315,
       "matched_exact_or_close": 410,
       "matched_possible_pre_fy22_timing": 1063,
       "matched_possible_post_fy25_timing": 701,
       "matched_unknown_start_review": 0,
       "matched_variance_for_review": 141,
-      "reporter_only_unmatched": 143,
+      "reporter_only_unmatched": 127,
       "usaspending_only_unmatched": 863,
-      "nih_fy22_25_obligations_usd": 3472896615.0,
+      "nih_fy22_25_obligations_usd": 3394593568.0,
       "usaspending_obligations_usd": 8450373846.78
     },
     {
@@ -327,16 +1091,16 @@
       "state": "CA",
       "uei": "KMH5K9V7S518",
       "peer_group": "Public AMC (West)",
-      "total_fains": 3106,
+      "total_fains": 3100,
       "matched_both_ledgers": 2257,
       "matched_exact_or_close": 364,
       "matched_possible_pre_fy22_timing": 1060,
       "matched_possible_post_fy25_timing": 735,
       "matched_unknown_start_review": 1,
       "matched_variance_for_review": 97,
-      "reporter_only_unmatched": 100,
+      "reporter_only_unmatched": 94,
       "usaspending_only_unmatched": 749,
-      "nih_fy22_25_obligations_usd": 3306666910.0,
+      "nih_fy22_25_obligations_usd": 3272829903.0,
       "usaspending_obligations_usd": 7839606756.32
     },
     {
@@ -345,16 +1109,16 @@
       "state": "MI",
       "uei": "GNJ7BBP73WE9",
       "peer_group": "Public AMC (Midwest)",
-      "total_fains": 2975,
+      "total_fains": 2970,
       "matched_both_ledgers": 2118,
       "matched_exact_or_close": 387,
       "matched_possible_pre_fy22_timing": 968,
       "matched_possible_post_fy25_timing": 667,
       "matched_unknown_start_review": 2,
       "matched_variance_for_review": 94,
-      "reporter_only_unmatched": 153,
+      "reporter_only_unmatched": 148,
       "usaspending_only_unmatched": 704,
-      "nih_fy22_25_obligations_usd": 2898277534.0,
+      "nih_fy22_25_obligations_usd": 2874772481.0,
       "usaspending_obligations_usd": 6892922354.9
     },
     {
@@ -363,16 +1127,16 @@
       "state": "MN",
       "uei": "KABJZBBJ4B54",
       "peer_group": "Public AMC (Midwest)",
-      "total_fains": 1699,
+      "total_fains": 1684,
       "matched_both_ledgers": 1185,
       "matched_exact_or_close": 215,
       "matched_possible_pre_fy22_timing": 549,
       "matched_possible_post_fy25_timing": 364,
       "matched_unknown_start_review": 2,
       "matched_variance_for_review": 55,
-      "reporter_only_unmatched": 89,
+      "reporter_only_unmatched": 74,
       "usaspending_only_unmatched": 425,
-      "nih_fy22_25_obligations_usd": 1608331133.0,
+      "nih_fy22_25_obligations_usd": 1590633707.0,
       "usaspending_obligations_usd": 3623571767.2
     },
     {
@@ -381,16 +1145,16 @@
       "state": "TX",
       "uei": "YZJ6DKPM4W63",
       "peer_group": "Public AMC (Texas)",
-      "total_fains": 1293,
+      "total_fains": 1290,
       "matched_both_ledgers": 937,
       "matched_exact_or_close": 150,
       "matched_possible_pre_fy22_timing": 439,
       "matched_possible_post_fy25_timing": 316,
       "matched_unknown_start_review": 0,
       "matched_variance_for_review": 32,
-      "reporter_only_unmatched": 53,
+      "reporter_only_unmatched": 50,
       "usaspending_only_unmatched": 303,
-      "nih_fy22_25_obligations_usd": 1184921331.0,
+      "nih_fy22_25_obligations_usd": 1181861669.0,
       "usaspending_obligations_usd": 2817209892.42
     },
     {
@@ -399,28 +1163,101 @@
       "state": "TX",
       "uei": "S3GMKS8ELA16",
       "peer_group": "Public AMC (Texas)",
-      "total_fains": 813,
+      "total_fains": 810,
       "matched_both_ledgers": 576,
       "matched_exact_or_close": 77,
       "matched_possible_pre_fy22_timing": 285,
       "matched_possible_post_fy25_timing": 188,
       "matched_unknown_start_review": 0,
       "matched_variance_for_review": 26,
-      "reporter_only_unmatched": 33,
+      "reporter_only_unmatched": 30,
       "usaspending_only_unmatched": 204,
-      "nih_fy22_25_obligations_usd": 789200786.0,
+      "nih_fy22_25_obligations_usd": 781623869.0,
       "usaspending_obligations_usd": 2020599444.4
     }
   ],
   "fa_compliance": {
-    "policy_basis": "NIH Grants Policy Statement / 2 CFR 200.414 (8% of Modified Total Direct Costs for training/career awards)",
+    "policy_basis": "NIH Grants Policy Statement (institutional training and career-development awards capped at 8% of Modified Total Direct Costs; individual fellowships F30\u2013F33 follow separate institutional-allowance policy and report $0 indirect costs)",
+    "policy_reference_url": "https://grants.nih.gov/grants/policy/nihgps/nihgps_2024.pdf#page=169",
     "screening_threshold_direct_pct": 8.05,
-    "methodology_note": "Evaluates observed indirect_cost_amt / direct_cost_amt on in-cohort non-subproject NIH RePORTER project-years with direct_cost_amt > 0. Under NIH policy (8% of Modified Total Direct Costs, where MTDC <= Direct Costs), this project uses 8.05% of reported direct costs as a conservative screening threshold\u2014not proof of noncompliance. API fields cannot establish carryover offsets or verify the applicable MTDC base; flagged rows (all having award_amount = direct + indirect) and negative net-to-components gaps (award_amount < direct + indirect - $2) are observations requiring Notice-of-Award review.",
+    "mechanism_allowlist": {
+      "institutional_training": [
+        "T32",
+        "T34",
+        "T35",
+        "T90",
+        "TL1"
+      ],
+      "career_development": [
+        "K01",
+        "K08",
+        "K12",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K99",
+        "KL2"
+      ],
+      "individual_fellowship": [
+        "F30",
+        "F31",
+        "F32",
+        "F33"
+      ],
+      "all_screened_codes": [
+        "T32",
+        "T34",
+        "T35",
+        "T90",
+        "TL1",
+        "F30",
+        "F31",
+        "F32",
+        "F33",
+        "K01",
+        "K08",
+        "K12",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K99",
+        "KL2"
+      ]
+    },
+    "methodology_note": "Evaluates observed indirect_cost_amt / direct_cost_amt on in-cohort non-subproject NIH RePORTER project-years with direct_cost_amt > 0 across the 18-code mechanism allowlist. Because NIH's 8% cap applies to Modified Total Direct Costs on institutional training (T*) and career development (K*) awards\u2014while individual fellowships (F30\u2013F33) follow separate institutional-allowance rules and all 1,741 F-series rows report $0 indirect costs\u2014this project uses 8.05% of reported direct costs as an exploratory review threshold, not proof of noncompliance. Public API fields cannot verify the applicable MTDC base or establish carryover; all 15 K-series observations (all having award_amount = direct + indirect) and 1,751 negative net-to-components gaps require Notice-of-Award review.",
     "training_career_awards_tested": 5366,
     "training_career_exceeds_8pct_count": 15,
     "training_career_exceeds_8pct_rate": 0.28,
     "flagged_rows_with_exact_award_sum": 15,
     "negative_net_to_components_gap_rows": 1751,
+    "by_policy_subgroup": [
+      {
+        "subgroup": "CAREER_DEVELOPMENT_K",
+        "n_rows": 2716,
+        "sum_direct_cost_usd": 488440385.0,
+        "sum_indirect_cost_usd": 37749606.0,
+        "n_positive_indirect_rows": 2707,
+        "n_exceeds_805_screen": 15
+      },
+      {
+        "subgroup": "INDIVIDUAL_FELLOWSHIP_F",
+        "n_rows": 1741,
+        "sum_direct_cost_usd": 81737646.0,
+        "sum_indirect_cost_usd": 0.0,
+        "n_positive_indirect_rows": 0,
+        "n_exceeds_805_screen": 0
+      },
+      {
+        "subgroup": "INSTITUTIONAL_TRAINING_T",
+        "n_rows": 909,
+        "sum_direct_cost_usd": 397488193.0,
+        "sum_indirect_cost_usd": 25244866.0,
+        "n_positive_indirect_rows": 907,
+        "n_exceeds_805_screen": 0
+      }
+    ],
     "by_institution_mechanism": [
       {
         "institution_slug": "jhu",
@@ -838,7 +1675,8 @@
     "clean_cohort_start_date": "2021-10-01",
     "triage_past_end_cutoff_date": "2026-06-30",
     "standard_closeout_period_days": 120,
-    "cutoff_note": "Under 2 CFR 200.344, prime recipients have 120 calendar days after the period of performance end date for closeout liquidation. This warehouse applies a project-defined conservative triage cutoff of 2026-06-30 (~160 days before December 2026 retrieval, adding ~40 days of reporting-lag buffer) and strictly excludes pre-FY 2022 legacy awards and unknown-start-date awards.",
+    "past_end_rule_summary": "End date before 2026-06-30 cutoff with at least $50,000 unliquidated AND less than 85% outlayed.",
+    "cutoff_note": "Under 2 CFR 200.344, prime recipients have 120 calendar days after the period of performance end date for closeout liquidation. This warehouse applies a project-defined conservative triage cutoff of 2026-06-30 (~160 days before December 2026 retrieval), flags past-cutoff awards only when at least $50,000 remains unliquidated AND less than 85% is outlayed, distinguishes awards with missing end dates, and strictly excludes pre-FY 2022 legacy awards and unknown-start-date awards.",
     "legacy_pre_fy2022_excluded_awards": 7643,
     "legacy_pre_fy2022_excluded_obligations_usd": 24051735762.53,
     "unknown_start_date_excluded_awards": 18,
@@ -849,16 +1687,16 @@
     "clean_fy22_plus_total_obligations_usd": 7570560130.63,
     "clean_fy22_plus_breakdown": [
       {
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
-        "n_awards": 3693,
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
+        "n_awards": 3689,
         "positive_obligation_awards": 3689,
-        "zero_obligation_awards": 4,
+        "zero_obligation_awards": 0,
         "obligations_usd": 6869133211.66,
         "outlays_usd": 4532104339.73,
         "unexpended_balance_usd": 2337028871.93
       },
       {
-        "outlay_audit_status": "CLOSED_NORMAL_LIQUIDATION",
+        "outlay_audit_status": "PAST_CUTOFF_NO_LIQUIDATION_FLAG",
         "n_awards": 1099,
         "positive_obligation_awards": 1087,
         "zero_obligation_awards": 12,
@@ -894,6 +1732,15 @@
         "unexpended_balance_usd": 1181359.0
       },
       {
+        "outlay_audit_status": "MISSING_END_DATE_NO_CUTOFF_TEST",
+        "n_awards": 4,
+        "positive_obligation_awards": 0,
+        "zero_obligation_awards": 4,
+        "obligations_usd": 0.0,
+        "outlays_usd": 0.0,
+        "unexpended_balance_usd": 0.0
+      },
+      {
         "outlay_audit_status": "OUTLAY_NOT_REPORTED_NULL",
         "n_awards": 2,
         "positive_obligation_awards": 0,
@@ -905,14 +1752,14 @@
     ]
   },
   "limitations": [
-    "Both source totals tie to the warehouse at $0.00 variance, but NIH RePORTER (FY 2022\u2013FY 2025 parent project-years) and USASpending.gov (cumulative life-of-award obligations for awards with FY 2022\u2013FY 2025 actions) cover different reporting windows; pre-FY 2022 and post-FY 2025 classifications reflect possible timing screens rather than dated funding-action proof.",
-    "Outlay liquidation screening excludes both pre-FY 2022 legacy awards (incomplete pre-FY 2022 Treasury DATA Act outlay coverage) and awards with missing USASpending start dates; zero-obligation ($0.00) awards are tracked separately and require transaction-level history to confirm de-obligation or closeout.",
-    "NIH Grants Policy Statement / 2 CFR 200.414 caps training/career F&A at 8% of MTDC; observed indirect/direct > 8.05% and negative net-to-components gaps (award_amount < direct + indirect - $2) are review observations only because public API fields cannot verify the applicable MTDC base or establish carryover.",
-    "Empirical Bayes institutional priors reflect observed NIH RePORTER R01 indirect/direct ratios rather than independently documented negotiated NICRA rates; a distinct-FAIN sensitivity check is provided alongside the primary project-year model.",
+    "Each source ties to the warehouse at $0.00 variance, but NIH RePORTER (FY 2022\u2013FY 2025 parent project-years) and USASpending.gov (cumulative obligations for grants/cooperative agreements with FY 2022\u2013FY 2025 actions) cover different reporting windows; pre-FY 2022 and post-FY 2025 classifications are possible timing explanations requiring dated funding actions to confirm.",
+    "Outlay liquidation screening excludes both pre-FY 2022 legacy awards (incomplete pre-FY 2022 Treasury DATA Act outlay coverage) and awards with missing USASpending start dates; missing end dates are isolated from cutoff tests, and zero-obligation ($0.00) awards require transaction-level history to confirm de-obligation or closeout.",
+    "8.05% of reported direct costs is this project's exploratory review threshold under NIH's 8% MTDC institutional training/career policy (individual F30\u2013F33 fellowships follow separate institutional-allowance policy and all 1,741 rows report $0 indirect costs); public API fields cannot verify MTDC bases or establish carryover.",
+    "Empirical Bayes institutional priors reflect observed NIH RePORTER R01 indirect/direct ratios rather than independently documented negotiated NICRA rates; the sensitivity fit models institution\u2013department\u2013FAIN observations because one grant can appear in more than one department across project-years.",
     "Sub-awards and Federal Audit Clearinghouse (FAC) single-audit findings are outside scope of this no-API-key release (api.fac.gov requires an api.data.gov key), and agency record first-publication dates remain unset where APIs do not supply them."
   ],
   "empirical_bayes_department_fa": {
-    "methodology_note": "Fitted institutional priors summarize observed NIH RePORTER R01 indirect/direct F&A ratios across named institution\u2013department groups (>= 3 R01 project-years); negotiated institutional NICRA rates require independent rate-agreement documentation. A distinct-FAIN sensitivity check collapses repeated project-years within each R01 grant before fitting.",
+    "methodology_note": "Primary fit uses R01 project-years across named institution\u2013department groups (>= 3 project-years). Fitted institutional priors summarize observed NIH RePORTER R01 indirect/direct F&A ratios; negotiated institutional NICRA rates require independent rate-agreement documentation. The sensitivity fit collapses project-years into institution\u2013department\u2013FAIN observations and reports distinct institution\u2013FAIN keys separately because one grant can appear in more than one department.",
     "n_r01_award_rows_screened": 11126,
     "n_r01_award_rows_modeled": 11115,
     "n_r01_rows_excluded_lt3_dept": 11,
@@ -1099,9 +1946,12 @@
         "observed_institution_prior_pct": 48.11
       }
     ],
-    "distinct_grant_sensitivity": {
-      "n_distinct_fains_screened": 4245,
-      "n_distinct_fains_modeled": 4211,
+    "institution_department_fain_sensitivity": {
+      "grain_note": "Sensitivity fit models 4,211 institution\u2013department\u2013FAIN observations across 159 groups (representing 4,135 distinct institution\u2013FAIN keys, because one grant can appear in more than one NIH RePORTER department).",
+      "n_inst_dept_fain_screened": 4245,
+      "n_distinct_inst_fain_screened": 4167,
+      "n_inst_dept_fain_modeled": 4211,
+      "n_distinct_inst_fain_modeled": 4135,
       "n_departments_modeled": 159,
       "top20_departments_displaced": 3,
       "spearman_eb_vs_project_year_shared_depts": 0.9623
@@ -1110,6 +1960,12 @@
   "mus_and_triage": {
     "positive_obligation_fy22_plus_award_count": 4957,
     "positive_obligation_fy22_plus_total_usd": 7570560130.63,
+    "triage_threshold_points": 25,
+    "score_band_counts": {
+      "ge_25_flagged": 568,
+      "pts_1_to_24_low_score": 2340,
+      "pts_0_no_points": 2049
+    },
     "mus_seed": 20261206,
     "mus_target_monetary_points": 50,
     "mus_monetary_points_evaluated": 50,
@@ -1138,7 +1994,7 @@
         "nih_fy22_25_award_amount": 67452049.0,
         "usa_minus_nih_diff": 17984625.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1159,7 +2015,7 @@
         "nih_fy22_25_award_amount": 9423992.0,
         "usa_minus_nih_diff": 3101234.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1180,7 +2036,7 @@
         "nih_fy22_25_award_amount": 9888708.0,
         "usa_minus_nih_diff": 2484600.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1201,7 +2057,7 @@
         "nih_fy22_25_award_amount": 3048518.0,
         "usa_minus_nih_diff": 8248451.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1222,7 +2078,7 @@
         "nih_fy22_25_award_amount": 6901911.0,
         "usa_minus_nih_diff": 3432704.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1243,7 +2099,7 @@
         "nih_fy22_25_award_amount": 7643369.0,
         "usa_minus_nih_diff": 2572033.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1264,7 +2120,7 @@
         "nih_fy22_25_award_amount": 6116522.0,
         "usa_minus_nih_diff": 2001470.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1285,7 +2141,7 @@
         "nih_fy22_25_award_amount": 6461018.0,
         "usa_minus_nih_diff": 1334223.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1306,7 +2162,7 @@
         "nih_fy22_25_award_amount": 4238983.0,
         "usa_minus_nih_diff": 1005177.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1327,7 +2183,7 @@
         "nih_fy22_25_award_amount": 1988947.0,
         "usa_minus_nih_diff": 3061628.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 20,
         "audit_risk_reasons": "High dollar materiality (>=$5M)",
         "mus_point_hits": 1
@@ -1348,7 +2204,7 @@
         "nih_fy22_25_award_amount": 4139379.0,
         "usa_minus_nih_diff": 684832.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1369,7 +2225,7 @@
         "nih_fy22_25_award_amount": 2691086.0,
         "usa_minus_nih_diff": 1346506.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1390,7 +2246,7 @@
         "nih_fy22_25_award_amount": 3006575.0,
         "usa_minus_nih_diff": 1011155.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1411,7 +2267,7 @@
         "nih_fy22_25_award_amount": 3449450.0,
         "usa_minus_nih_diff": 256196.75,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1432,7 +2288,7 @@
         "nih_fy22_25_award_amount": 2835203.0,
         "usa_minus_nih_diff": 717371.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1453,7 +2309,7 @@
         "nih_fy22_25_award_amount": 2781461.0,
         "usa_minus_nih_diff": 737392.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1474,7 +2330,7 @@
         "nih_fy22_25_award_amount": 2825170.0,
         "usa_minus_nih_diff": 678424.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1495,7 +2351,7 @@
         "nih_fy22_25_award_amount": 645132.0,
         "usa_minus_nih_diff": 2792416.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1516,7 +2372,7 @@
         "nih_fy22_25_award_amount": 2639613.0,
         "usa_minus_nih_diff": 666188.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1537,7 +2393,7 @@
         "nih_fy22_25_award_amount": 2584072.0,
         "usa_minus_nih_diff": 658659.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1558,7 +2414,7 @@
         "nih_fy22_25_award_amount": 2246118.0,
         "usa_minus_nih_diff": 774549.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1579,7 +2435,7 @@
         "nih_fy22_25_award_amount": 2991725.0,
         "usa_minus_nih_diff": 0.0,
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1600,7 +2456,7 @@
         "nih_fy22_25_award_amount": 2179609.0,
         "usa_minus_nih_diff": 726526.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1621,7 +2477,7 @@
         "nih_fy22_25_award_amount": 2110571.0,
         "usa_minus_nih_diff": 529334.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1642,7 +2498,7 @@
         "nih_fy22_25_award_amount": 1963941.0,
         "usa_minus_nih_diff": 644694.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1663,7 +2519,7 @@
         "nih_fy22_25_award_amount": 2536169.0,
         "usa_minus_nih_diff": 0.0,
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1684,7 +2540,7 @@
         "nih_fy22_25_award_amount": 1881741.0,
         "usa_minus_nih_diff": 626998.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1705,7 +2561,7 @@
         "nih_fy22_25_award_amount": 1991826.0,
         "usa_minus_nih_diff": 484777.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1726,7 +2582,7 @@
         "nih_fy22_25_award_amount": 1829056.0,
         "usa_minus_nih_diff": 572667.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1747,7 +2603,7 @@
         "nih_fy22_25_award_amount": 1957506.0,
         "usa_minus_nih_diff": 414371.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1768,7 +2624,7 @@
         "nih_fy22_25_award_amount": 2302854.0,
         "usa_minus_nih_diff": 0.0,
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1789,7 +2645,7 @@
         "nih_fy22_25_award_amount": 2268533.0,
         "usa_minus_nih_diff": 0.0,
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
-        "outlay_audit_status": "CLOSED_NORMAL_LIQUIDATION",
+        "outlay_audit_status": "PAST_CUTOFF_NO_LIQUIDATION_FLAG",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1810,7 +2666,7 @@
         "nih_fy22_25_award_amount": 1415293.0,
         "usa_minus_nih_diff": 680306.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1831,7 +2687,7 @@
         "nih_fy22_25_award_amount": 1388804.0,
         "usa_minus_nih_diff": 701998.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1852,7 +2708,7 @@
         "nih_fy22_25_award_amount": 1597606.0,
         "usa_minus_nih_diff": 446370.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1875,7 +2731,7 @@
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 45,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Material award (>=$1M)",
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Material award (>=$1M)",
         "mus_point_hits": 1
       },
       {
@@ -1894,7 +2750,7 @@
         "nih_fy22_25_award_amount": 1257627.0,
         "usa_minus_nih_diff": 695316.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1915,7 +2771,7 @@
         "nih_fy22_25_award_amount": 1462965.0,
         "usa_minus_nih_diff": 481731.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1936,7 +2792,7 @@
         "nih_fy22_25_award_amount": 1221878.0,
         "usa_minus_nih_diff": 607563.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1957,7 +2813,7 @@
         "nih_fy22_25_award_amount": 1136361.0,
         "usa_minus_nih_diff": 547992.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1978,7 +2834,7 @@
         "nih_fy22_25_award_amount": 1207723.0,
         "usa_minus_nih_diff": 266201.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -1999,7 +2855,7 @@
         "nih_fy22_25_award_amount": 684814.0,
         "usa_minus_nih_diff": 671343.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2020,7 +2876,7 @@
         "nih_fy22_25_award_amount": 867553.0,
         "usa_minus_nih_diff": 419131.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2041,7 +2897,7 @@
         "nih_fy22_25_award_amount": 616786.0,
         "usa_minus_nih_diff": 616786.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2062,7 +2918,7 @@
         "nih_fy22_25_award_amount": 818750.0,
         "usa_minus_nih_diff": 409375.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2083,7 +2939,7 @@
         "nih_fy22_25_award_amount": 620333.0,
         "usa_minus_nih_diff": 602702.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2104,7 +2960,7 @@
         "nih_fy22_25_award_amount": 578632.0,
         "usa_minus_nih_diff": 565672.0,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2125,7 +2981,7 @@
         "nih_fy22_25_award_amount": 1065818.0,
         "usa_minus_nih_diff": 13598.44,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 10,
         "audit_risk_reasons": "Material award (>=$1M)",
         "mus_point_hits": 1
@@ -2146,9 +3002,9 @@
         "nih_fy22_25_award_amount": 368019.0,
         "usa_minus_nih_diff": 401602.52,
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 0,
-        "audit_risk_reasons": "Routine in-period award",
+        "audit_risk_reasons": "No triage points triggered",
         "mus_point_hits": 1
       },
       {
@@ -2167,9 +3023,9 @@
         "nih_fy22_25_award_amount": 770827.0,
         "usa_minus_nih_diff": -1305.71,
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
-        "outlay_audit_status": "ACTIVE_IN_PERIOD",
+        "outlay_audit_status": "END_DATE_ON_OR_AFTER_CUTOFF",
         "audit_risk_score": 0,
-        "audit_risk_reasons": "Routine in-period award",
+        "audit_risk_reasons": "No triage points triggered",
         "mus_point_hits": 1
       }
     ],
@@ -2192,7 +3048,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "jhu",
@@ -2212,7 +3068,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "umich",
@@ -2232,7 +3088,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "ucsf",
@@ -2252,7 +3108,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "ucsf",
@@ -2272,7 +3128,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "jhu",
@@ -2292,7 +3148,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "umich",
@@ -2312,7 +3168,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 70,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); Material award (>=$1M)"
       },
       {
         "institution_slug": "umich",
@@ -2732,7 +3588,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "jhu",
@@ -2752,7 +3608,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "umich",
@@ -2772,7 +3628,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "umich",
@@ -2792,7 +3648,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "jhu",
@@ -2812,7 +3668,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "jhu",
@@ -2832,7 +3688,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "jhu",
@@ -2852,7 +3708,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "mdanderson",
@@ -2872,7 +3728,7 @@
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen)"
       },
       {
         "institution_slug": "utsw",
@@ -2892,7 +3748,7 @@
         "reconciliation_status": "USASPENDING_ONLY_UNMATCHED",
         "outlay_audit_status": "OVER_OUTLAYED_NEGATIVE_BALANCE",
         "audit_risk_score": 60,
-        "audit_risk_reasons": "Over-outlayed (outlays > obligation); In USASpending HHS/NIH window without NIH RePORTER match"
+        "audit_risk_reasons": "Over-outlayed (outlays > obligation); In USASpending HHS/NIH window without comparable NIH RePORTER grant/coop match"
       },
       {
         "institution_slug": "umich",
@@ -2912,7 +3768,7 @@
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 55,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); High dollar materiality (>=$5M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; High dollar materiality (>=$5M)"
       },
       {
         "institution_slug": "jhu",
@@ -2932,7 +3788,7 @@
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 55,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); High dollar materiality (>=$5M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; High dollar materiality (>=$5M)"
       },
       {
         "institution_slug": "ucsf",
@@ -2952,7 +3808,7 @@
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 55,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); High dollar materiality (>=$5M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; High dollar materiality (>=$5M)"
       },
       {
         "institution_slug": "ucsf",
@@ -2972,7 +3828,7 @@
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 55,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); High dollar materiality (>=$5M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; High dollar materiality (>=$5M)"
       },
       {
         "institution_slug": "umich",
@@ -3110,7 +3966,7 @@
         "nih_fy22_25_award_amount": 9143854.0,
         "usa_minus_nih_diff": -176350.8,
         "reconciliation_status": "MATCHED_VARIANCE_FOR_REVIEW",
-        "outlay_audit_status": "CLOSED_NORMAL_LIQUIDATION",
+        "outlay_audit_status": "PAST_CUTOFF_NO_LIQUIDATION_FLAG",
         "audit_risk_score": 45,
         "audit_risk_reasons": "Cross-ledger variance for review (not exact/close or pre-FY22/post-FY25 timing screen); High dollar materiality (>=$5M)"
       },
@@ -3132,7 +3988,7 @@
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 45,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Material award (>=$1M)"
       },
       {
         "institution_slug": "ucsf",
@@ -3152,7 +4008,7 @@
         "reconciliation_status": "MATCHED_POSSIBLE_POST_FY2025_TIMING",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 45,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Material award (>=$1M)"
       },
       {
         "institution_slug": "umn",
@@ -3172,7 +4028,7 @@
         "reconciliation_status": "MATCHED_EXACT_OR_CLOSE",
         "outlay_audit_status": "PAST_END_UNLIQUIDATED",
         "audit_risk_score": 45,
-        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated (<85% outlayed); Material award (>=$1M)"
+        "audit_risk_reasons": "End date before 2026-06-30 cutoff with >=$50K unliquidated and <85% outlayed; Material award (>=$1M)"
       }
     ]
   }
