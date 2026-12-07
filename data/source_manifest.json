@@ -1,0 +1,254 @@
+{
+  "schema_version": "1.0.0",
+  "license_notice": "Official U.S. government public-domain data (17 U.S.C. \u00a7 105) from NIH RePORTER and USASpending.gov; zero synthetic data.",
+  "cohort_institutions": [
+    "umich",
+    "umn",
+    "utsw",
+    "mdanderson",
+    "jhu",
+    "ucsf"
+  ],
+  "sources": [
+    {
+      "source_id": "nih_reporter_umich",
+      "system": "NIH RePORTER API v2",
+      "institution_slug": "umich",
+      "institution_name": "University of Michigan (Ann Arbor)",
+      "uei": "GNJ7BBP73WE9",
+      "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+      "request_payload_sha256": "a009f601bc23746024695d328f2135a5f015e96055a459cab2357458e74dc45e",
+      "relative_path": "nih_reporter_umich_fy22_25.jsonl",
+      "sha256": "aaa1a4a5afb24d509e1b25e3fcc3d7c40e7031d9a78f4064b5b2b954f3b231c5",
+      "byte_size": 9193827,
+      "row_count": 6438,
+      "retrieved_utc": "2026-12-06T23:53:52Z",
+      "http_date": "Sun, 06 Dec 2026 23:53:52 GMT",
+      "fiscal_years": [
+        2022,
+        2023,
+        2024,
+        2025
+      ]
+    },
+    {
+      "source_id": "usaspending_umich",
+      "system": "USASpending.gov API v2",
+      "institution_slug": "umich",
+      "institution_name": "University of Michigan (Ann Arbor)",
+      "uei": "GNJ7BBP73WE9",
+      "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+      "request_payload_sha256": "0fc30f35e067a8a8f48dd5e4f562cd29ebb2bf5c609869685543f75f9daae354",
+      "relative_path": "usaspending_umich_fy22_25.jsonl",
+      "sha256": "9d6087d6c7f152ad32f5271839acf49aefdfe63d3a119ad987d55fc9f528c083",
+      "byte_size": 5877106,
+      "row_count": 2822,
+      "retrieved_utc": "2026-12-06T23:55:12Z",
+      "http_date": "Sun, 06 Dec 2026 23:55:11 GMT",
+      "action_window": [
+        "2021-10-01",
+        "2025-09-30"
+      ]
+    },
+    {
+      "source_id": "nih_reporter_umn",
+      "system": "NIH RePORTER API v2",
+      "institution_slug": "umn",
+      "institution_name": "University of Minnesota",
+      "uei": "KABJZBBJ4B54",
+      "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+      "request_payload_sha256": "b0dfbc8fc6c24cf7fd1fcc65e905a50b61de2c5178fbb79dd21a2352ee6ecb3b",
+      "relative_path": "nih_reporter_umn_fy22_25.jsonl",
+      "sha256": "c7eb5f771a97700e083023dbf63846bef676e82e8654deda8a0caabb23fd7f49",
+      "byte_size": 5154292,
+      "row_count": 3641,
+      "retrieved_utc": "2026-12-06T23:55:17Z",
+      "http_date": "Sun, 06 Dec 2026 23:55:17 GMT",
+      "fiscal_years": [
+        2022,
+        2023,
+        2024,
+        2025
+      ]
+    },
+    {
+      "source_id": "usaspending_umn",
+      "system": "USASpending.gov API v2",
+      "institution_slug": "umn",
+      "institution_name": "University of Minnesota",
+      "uei": "KABJZBBJ4B54",
+      "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+      "request_payload_sha256": "2a854085f30556d4e3c9d7335e88f5dc1407fbd10cec1db7d349c96392598e34",
+      "relative_path": "usaspending_umn_fy22_25.jsonl",
+      "sha256": "fb58cbdce9ad20e1319ee4fbd3180df785acb88d78b8718deb41b38aaf8ec146",
+      "byte_size": 3260994,
+      "row_count": 1610,
+      "retrieved_utc": "2026-12-06T23:56:02Z",
+      "http_date": "Sun, 06 Dec 2026 23:56:02 GMT",
+      "action_window": [
+        "2021-10-01",
+        "2025-09-30"
+      ]
+    },
+    {
+      "source_id": "nih_reporter_utsw",
+      "system": "NIH RePORTER API v2",
+      "institution_slug": "utsw",
+      "institution_name": "UT Southwestern Medical Center",
+      "uei": "YZJ6DKPM4W63",
+      "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+      "request_payload_sha256": "08686bf13479847f9c3eb32127730b7407ebc11f348706f47a6f95b1379c7985",
+      "relative_path": "nih_reporter_utsw_fy22_25.jsonl",
+      "sha256": "b5c164d0a02129b5d29d851fc46e7d4001f9ecf9e6448e6d130273137af41191",
+      "byte_size": 3927351,
+      "row_count": 2787,
+      "retrieved_utc": "2026-12-06T23:56:06Z",
+      "http_date": "Sun, 06 Dec 2026 23:56:06 GMT",
+      "fiscal_years": [
+        2022,
+        2023,
+        2024,
+        2025
+      ]
+    },
+    {
+      "source_id": "usaspending_utsw",
+      "system": "USASpending.gov API v2",
+      "institution_slug": "utsw",
+      "institution_name": "UT Southwestern Medical Center",
+      "uei": "YZJ6DKPM4W63",
+      "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+      "request_payload_sha256": "0202137528413aa0f313b8b252a728a845c4fb32a2d8ff0c2192667526bb0487",
+      "relative_path": "usaspending_utsw_fy22_25.jsonl",
+      "sha256": "d6c5c7700188137a026b45f689b32e8278e4fecc7d17dd03a06d9c7aa9b5f8f7",
+      "byte_size": 2523731,
+      "row_count": 1240,
+      "retrieved_utc": "2026-12-06T23:56:39Z",
+      "http_date": "Sun, 06 Dec 2026 23:56:38 GMT",
+      "action_window": [
+        "2021-10-01",
+        "2025-09-30"
+      ]
+    },
+    {
+      "source_id": "nih_reporter_mdanderson",
+      "system": "NIH RePORTER API v2",
+      "institution_slug": "mdanderson",
+      "institution_name": "UT MD Anderson Cancer Center",
+      "uei": "S3GMKS8ELA16",
+      "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+      "request_payload_sha256": "42f0bf127074c610598074f8dac720d74b5613c10c0060a6dbd5974ccfe12b24",
+      "relative_path": "nih_reporter_mdanderson_fy22_25.jsonl",
+      "sha256": "151254b4841c7e985f25d70fd3fae8c8f6ab6fbd4d0cc81a5bb0078e9d9d236c",
+      "byte_size": 2768163,
+      "row_count": 1988,
+      "retrieved_utc": "2026-12-06T23:56:41Z",
+      "http_date": "Sun, 06 Dec 2026 23:56:41 GMT",
+      "fiscal_years": [
+        2022,
+        2023,
+        2024,
+        2025
+      ]
+    },
+    {
+      "source_id": "usaspending_mdanderson",
+      "system": "USASpending.gov API v2",
+      "institution_slug": "mdanderson",
+      "institution_name": "UT MD Anderson Cancer Center",
+      "uei": "S3GMKS8ELA16",
+      "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+      "request_payload_sha256": "cc148f99acecfe0a20d246f414ff20efe7db58489da9e0154e3033ec08f13b65",
+      "relative_path": "usaspending_mdanderson_fy22_25.jsonl",
+      "sha256": "b7bb629f86c11628b57b2f5877e8ba67cc496494cebae2617b1aa972656db1c9",
+      "byte_size": 1599717,
+      "row_count": 780,
+      "retrieved_utc": "2026-12-06T23:56:59Z",
+      "http_date": "Sun, 06 Dec 2026 23:56:59 GMT",
+      "action_window": [
+        "2021-10-01",
+        "2025-09-30"
+      ]
+    },
+    {
+      "source_id": "nih_reporter_jhu",
+      "system": "NIH RePORTER API v2",
+      "institution_slug": "jhu",
+      "institution_name": "Johns Hopkins University",
+      "uei": "FTMTDMBR29C7",
+      "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+      "request_payload_sha256": "afba555b22a750838b6840a8483503d50e32f6bc888c52b7a19b38fbc10db9be",
+      "relative_path": "nih_reporter_jhu_fy22_25.jsonl",
+      "sha256": "d21fc6aa0532c48ea877364b28b295aa9bd72fb7f322ec848631800c6516b4eb",
+      "byte_size": 10099000,
+      "row_count": 7105,
+      "retrieved_utc": "2026-12-06T23:57:16Z",
+      "http_date": "Sun, 06 Dec 2026 23:57:16 GMT",
+      "fiscal_years": [
+        2022,
+        2023,
+        2024,
+        2025
+      ]
+    },
+    {
+      "source_id": "usaspending_jhu",
+      "system": "USASpending.gov API v2",
+      "institution_slug": "jhu",
+      "institution_name": "Johns Hopkins University",
+      "uei": "FTMTDMBR29C7",
+      "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+      "request_payload_sha256": "76c5b9dfd1e031bda283716500726b6c0b475b4319599007207f697710b4bfce",
+      "relative_path": "usaspending_jhu_fy22_25.jsonl",
+      "sha256": "c671ec2e588f861459e7b681fc60593c2a1ca6d48ba0c4c9b861f1d57721f064",
+      "byte_size": 6489219,
+      "row_count": 3178,
+      "retrieved_utc": "2026-12-06T23:58:32Z",
+      "http_date": "Sun, 06 Dec 2026 23:58:32 GMT",
+      "action_window": [
+        "2021-10-01",
+        "2025-09-30"
+      ]
+    },
+    {
+      "source_id": "nih_reporter_ucsf",
+      "system": "NIH RePORTER API v2",
+      "institution_slug": "ucsf",
+      "institution_name": "UC San Francisco (UCSF)",
+      "uei": "KMH5K9V7S518",
+      "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+      "request_payload_sha256": "1bb942734dc66ca1db5dc5f926cafaa2c700b6c1d8fe79fc6acb0b344bd8de84",
+      "relative_path": "nih_reporter_ucsf_fy22_25.jsonl",
+      "sha256": "21a543e5008117b032a711a9fcce2d0b33cfd352a6a75900f914447f214b7bd7",
+      "byte_size": 10106997,
+      "row_count": 7030,
+      "retrieved_utc": "2026-12-06T23:58:45Z",
+      "http_date": "Sun, 06 Dec 2026 23:58:45 GMT",
+      "fiscal_years": [
+        2022,
+        2023,
+        2024,
+        2025
+      ]
+    },
+    {
+      "source_id": "usaspending_ucsf",
+      "system": "USASpending.gov API v2",
+      "institution_slug": "ucsf",
+      "institution_name": "UC San Francisco (UCSF)",
+      "uei": "KMH5K9V7S518",
+      "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+      "request_payload_sha256": "8edfa66b96c95c1e6cfa61be3e0e9dec81d19113776a4ce428e1b39ad68b1e66",
+      "relative_path": "usaspending_ucsf_fy22_25.jsonl",
+      "sha256": "0409a0b1afa5a2dad8051b9a1fc1d1f2d59a3db8f938c5daf254bbf798e649b5",
+      "byte_size": 6247650,
+      "row_count": 3006,
+      "retrieved_utc": "2026-12-07T00:00:06Z",
+      "http_date": "Mon, 07 Dec 2026 00:00:05 GMT",
+      "action_window": [
+        "2021-10-01",
+        "2025-09-30"
+      ]
+    }
+  ]
+}
