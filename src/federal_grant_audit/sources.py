@@ -51,6 +51,85 @@ USASPENDING_ALLOWED_AWARD_TYPES: frozenset[str] = (
 # which are outside the USASpending grant & cooperative-agreement comparison scope.
 NIH_NON_GRANT_COMPARISON_ACTIVITY_CODES: tuple[str, ...] = ("N01", "N02", "OT2")
 
+# Documented NIH Institute/Center (IC) codes in NIH RePORTER API v2 (27 NIH ICs + Office of the Director
+# + NIH Clinical Center / CIT / CSR / legacy NCRR/NIGMS codes). Used alongside agency_ic_admin and
+# agency_ic_fundings to align RePORTER rows with USASpending's NIH awarding-subagency filter.
+NIH_IC_CODES: frozenset[str] = frozenset(
+    {
+        "AA",  # NIAAA
+        "AG",  # NIA
+        "AI",  # NIAID
+        "AR",  # NIAMS
+        "AT",  # NCCIH
+        "CA",  # NCI
+        "CL",  # NIH Clinical Center (CC)
+        "CT",  # CIT
+        "DA",  # NIDA
+        "DC",  # NIDCD
+        "DE",  # NIDCR
+        "DK",  # NIDDK
+        "EB",  # NIBIB
+        "ES",  # NIEHS
+        "EY",  # NEI
+        "GM",  # NIGMS
+        "HD",  # NICHD
+        "HG",  # NHGRI
+        "HL",  # NHLBI
+        "LM",  # NLM
+        "MD",  # NIMHD
+        "MH",  # NIMH
+        "NR",  # NINR
+        "NS",  # NINDS
+        "OD",  # NIH Office of the Director
+        "RG",  # CSR
+        "RR",  # NCRR (legacy NIH)
+        "TR",  # NCATS
+        "TW",  # FIC
+    }
+)
+
+# Documented non-NIH HHS / federal partner operating-division & center IC codes appearing in NIH RePORTER.
+# Maps each 2-letter RePORTER IC code to its parent operating agency (distinct from NIH).
+NON_NIH_REPORTER_IC_TO_AGENCY: dict[str, str] = {
+    "HS": "AHRQ",    # Agency for Healthcare Research and Quality
+    "FD": "FDA",     # Food and Drug Administration
+    "RL": "FDA",     # FDA Bureau of Radiological Health / CDRH (observed in agency_ic_fundings)
+    "CE": "CDC",     # CDC National Center for Injury Prevention and Control (NCIPC)
+    "CK": "CDC",     # CDC National Center for Emerging and Zoonotic Infectious Diseases (NCEZID)
+    "DD": "CDC",     # CDC National Center on Birth Defects and Developmental Disabilities (NCBDDD)
+    "DP": "CDC",     # CDC National Center for Chronic Disease Prevention and Health Promotion (NCCDPHP)
+    "IP": "CDC",     # CDC National Center for Immunization and Respiratory Diseases (NCIRD)
+    "OH": "CDC",     # CDC National Institute for Occupational Safety and Health (NIOSH)
+    "PS": "CDC",     # CDC National Center for HIV, Viral Hepatitis, STD, and TB Prevention (NCHHSTP)
+    "TS": "ATSDR",   # Agency for Toxic Substances and Disease Registry
+    "HR": "HRSA",    # Health Resources and Services Administration
+    "AC": "ACF",     # Administration for Children and Families
+    "AD": "ACL",     # Administration for Community Living
+    "SM": "SAMHSA",  # Substance Abuse and Mental Health Services Administration
+    "SH": "OASH",    # Office of the Assistant Secretary for Health
+    "BX": "VA",      # VA Biomedical Laboratory R&D
+    "CX": "VA",      # VA Clinical Science R&D
+    "HX": "VA",      # VA Health Services R&D
+    "RX": "VA",      # VA Rehabilitation R&D
+    "VA": "VA",      # Department of Veterans Affairs
+}
+
+# Material USASpending fields that must agree when the same award recurs across fiscal-year search windows.
+USASPENDING_MATERIAL_FIELDS: tuple[str, ...] = (
+    "Award ID",
+    "generated_internal_id",
+    "Recipient Name",
+    "Recipient UEI",
+    "Award Type",
+    "Start Date",
+    "End Date",
+    "Award Amount",
+    "Total Outlays",
+    "Awarding Agency",
+    "Awarding Sub Agency",
+    "Assistance Listing",
+)
+
 NIH_PAGE_LIMIT = 500
 USASPENDING_PAGE_LIMIT = 100
 
