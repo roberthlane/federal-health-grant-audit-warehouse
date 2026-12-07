@@ -5,14 +5,28 @@ from dataclasses import dataclass
 
 NIH_REPORTER_ENDPOINT = "https://api.reporter.nih.gov/v2/projects/search"
 USASPENDING_ENDPOINT = "https://api.usaspending.gov/api/v2/search/spending_by_award/"
-USER_AGENT = "FederalHealthGrantAuditWarehouse/0.1 (robertlane@fastmail.com)"
+USASPENDING_COUNT_ENDPOINT = "https://api.usaspending.gov/api/v2/search/spending_by_award_count/"
+USER_AGENT = "FederalHealthGrantAuditWarehouse/0.2 (robertlane@fastmail.com)"
 
 FISCAL_YEARS: tuple[int, ...] = (2022, 2023, 2024, 2025)
 USASPENDING_WINDOW_START = "2021-10-01"
 USASPENDING_WINDOW_END = "2025-09-30"
-# Include both legacy FABS grant codes (02-05) and 2026 DAIMS grant/cooperative-agreement codes (F001, F002);
-# querying 02-05 alone silently drops >50% of active FY 2022-2025 NIH grants on USASpending.gov.
-ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = ("02", "03", "04", "05", "F001", "F002")
+USASPENDING_FY_WINDOWS: tuple[tuple[str, str], ...] = (
+    ("2021-10-01", "2022-09-30"),
+    ("2022-10-01", "2023-09-30"),
+    ("2023-10-01", "2024-09-30"),
+    ("2024-10-01", "2025-09-30"),
+)
+# Legacy FABS grant/cooperative-agreement codes (02-05) and 2026 DAIMS assistance codes (F001, F002).
+LEGACY_ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = ("02", "03", "04", "05")
+DAIMS_ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = ("F001", "F002")
+ASSISTANCE_AWARD_TYPE_CODES: tuple[str, ...] = (
+    *LEGACY_ASSISTANCE_AWARD_TYPE_CODES,
+    *DAIMS_ASSISTANCE_AWARD_TYPE_CODES,
+)
+
+NIH_PAGE_LIMIT = 500
+USASPENDING_PAGE_LIMIT = 100
 
 
 @dataclass(frozen=True)
@@ -76,6 +90,8 @@ INSTITUTIONS: tuple[InstitutionSpec, ...] = (
     ),
 )
 
+INSTITUTIONS_BY_SLUG: dict[str, InstitutionSpec] = {inst.slug: inst for inst in INSTITUTIONS}
+
 NIH_INCLUDE_FIELDS: tuple[str, ...] = (
     "ApplId",
     "ProjectNum",
@@ -102,6 +118,7 @@ USASPENDING_FIELDS: tuple[str, ...] = (
     "Award ID",
     "Recipient Name",
     "Recipient UEI",
+    "Award Type",
     "Start Date",
     "End Date",
     "Award Amount",

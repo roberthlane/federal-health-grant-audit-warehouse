@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "license_notice": "Official U.S. government public-domain data (17 U.S.C. \u00a7 105) from NIH RePORTER and USASpending.gov; zero synthetic data.",
   "cohort_institutions": [
     "umich",
@@ -9,6 +9,95 @@
     "jhu",
     "ucsf"
   ],
+  "daims_award_type_comparison": {
+    "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award_count/",
+    "action_window": [
+      "2021-10-01",
+      "2025-09-30"
+    ],
+    "legacy_codes": [
+      "02",
+      "03",
+      "04",
+      "05"
+    ],
+    "daims_codes": [
+      "F001",
+      "F002"
+    ],
+    "combined_codes": [
+      "02",
+      "03",
+      "04",
+      "05",
+      "F001",
+      "F002"
+    ],
+    "retrieved_utc": "2026-12-07T22:19:47Z",
+    "http_date": "Mon, 07 Dec 2026 22:19:47 GMT",
+    "http_date_status": "observed",
+    "agency_publication_date": null,
+    "total_legacy_02_05_awards": 6051,
+    "total_daims_f001_f002_awards": 6585,
+    "total_combined_awards": 12636,
+    "daims_share_pct": 52.11,
+    "by_institution": [
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "uei": "GNJ7BBP73WE9",
+        "legacy_02_05_awards": 1339,
+        "daims_f001_f002_awards": 1483,
+        "combined_awards": 2822,
+        "daims_share_pct": 52.55
+      },
+      {
+        "institution_slug": "umn",
+        "institution_name": "University of Minnesota",
+        "uei": "KABJZBBJ4B54",
+        "legacy_02_05_awards": 770,
+        "daims_f001_f002_awards": 840,
+        "combined_awards": 1610,
+        "daims_share_pct": 52.17
+      },
+      {
+        "institution_slug": "utsw",
+        "institution_name": "UT Southwestern Medical Center",
+        "uei": "YZJ6DKPM4W63",
+        "legacy_02_05_awards": 583,
+        "daims_f001_f002_awards": 657,
+        "combined_awards": 1240,
+        "daims_share_pct": 52.98
+      },
+      {
+        "institution_slug": "mdanderson",
+        "institution_name": "UT MD Anderson Cancer Center",
+        "uei": "S3GMKS8ELA16",
+        "legacy_02_05_awards": 359,
+        "daims_f001_f002_awards": 421,
+        "combined_awards": 780,
+        "daims_share_pct": 53.97
+      },
+      {
+        "institution_slug": "jhu",
+        "institution_name": "Johns Hopkins University",
+        "uei": "FTMTDMBR29C7",
+        "legacy_02_05_awards": 1543,
+        "daims_f001_f002_awards": 1635,
+        "combined_awards": 3178,
+        "daims_share_pct": 51.45
+      },
+      {
+        "institution_slug": "ucsf",
+        "institution_name": "UC San Francisco (UCSF)",
+        "uei": "KMH5K9V7S518",
+        "legacy_02_05_awards": 1457,
+        "daims_f001_f002_awards": 1549,
+        "combined_awards": 3006,
+        "daims_share_pct": 51.53
+      }
+    ]
+  },
   "sources": [
     {
       "source_id": "nih_reporter_umich",
@@ -17,13 +106,85 @@
       "institution_name": "University of Michigan (Ann Arbor)",
       "uei": "GNJ7BBP73WE9",
       "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
-      "request_payload_sha256": "a009f601bc23746024695d328f2135a5f015e96055a459cab2357458e74dc45e",
+      "paginated_request_spec": {
+        "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+        "pagination_strategy": "per_fiscal_year_offset",
+        "limit": 500,
+        "sort_field": "appl_id",
+        "sort_order": "asc",
+        "include_fields": [
+          "ApplId",
+          "ProjectNum",
+          "CoreProjectNum",
+          "ActivityCode",
+          "FiscalYear",
+          "AwardAmount",
+          "DirectCostAmt",
+          "IndirectCostAmt",
+          "ProjectStartDate",
+          "ProjectEndDate",
+          "BudgetStart",
+          "BudgetEnd",
+          "AwardNoticeDate",
+          "IsActive",
+          "ProjectTitle",
+          "Organization",
+          "AgencyIcAdmin",
+          "AgencyIcFundings",
+          "SubprojectId"
+        ],
+        "partitions": [
+          {
+            "criteria": {
+              "fiscal_years": [
+                2022
+              ],
+              "org_names": [
+                "UNIVERSITY OF MICHIGAN AT ANN ARBOR"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2023
+              ],
+              "org_names": [
+                "UNIVERSITY OF MICHIGAN AT ANN ARBOR"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2024
+              ],
+              "org_names": [
+                "UNIVERSITY OF MICHIGAN AT ANN ARBOR"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2025
+              ],
+              "org_names": [
+                "UNIVERSITY OF MICHIGAN AT ANN ARBOR"
+              ]
+            }
+          }
+        ]
+      },
+      "request_payload_sha256": "67d5e032f2908a932d5fe9d62bf01f20f1b8e4fc3ad79329446448a499ab95df",
       "relative_path": "nih_reporter_umich_fy22_25.jsonl",
       "sha256": "aaa1a4a5afb24d509e1b25e3fcc3d7c40e7031d9a78f4064b5b2b954f3b231c5",
       "byte_size": 9193827,
       "row_count": 6438,
-      "retrieved_utc": "2026-12-06T23:53:52Z",
-      "http_date": "Sun, 06 Dec 2026 23:53:52 GMT",
+      "retrieved_utc": "2026-12-07T22:19:58Z",
+      "http_date": "Mon, 07 Dec 2026 22:19:58 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "fiscal_years": [
         2022,
         2023,
@@ -38,16 +199,103 @@
       "institution_name": "University of Michigan (Ann Arbor)",
       "uei": "GNJ7BBP73WE9",
       "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
-      "request_payload_sha256": "0fc30f35e067a8a8f48dd5e4f562cd29ebb2bf5c609869685543f75f9daae354",
+      "paginated_request_spec": {
+        "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "pagination_strategy": "per_fiscal_year_page",
+        "limit": 100,
+        "sort": "Award ID",
+        "order": "asc",
+        "fields": [
+          "Award ID",
+          "Recipient Name",
+          "Recipient UEI",
+          "Award Type",
+          "Start Date",
+          "End Date",
+          "Award Amount",
+          "Total Outlays",
+          "Awarding Agency",
+          "Awarding Sub Agency",
+          "Assistance Listing",
+          "Description",
+          "generated_internal_id"
+        ],
+        "base_filters": {
+          "award_type_codes": [
+            "02",
+            "03",
+            "04",
+            "05",
+            "F001",
+            "F002"
+          ],
+          "agencies": [
+            {
+              "type": "awarding",
+              "tier": "subtier",
+              "name": "National Institutes of Health",
+              "toptier_name": "Department of Health and Human Services"
+            }
+          ],
+          "recipient_search_text": [
+            "GNJ7BBP73WE9"
+          ]
+        },
+        "partitions": [
+          {
+            "time_period": [
+              {
+                "start_date": "2021-10-01",
+                "end_date": "2022-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2022-10-01",
+                "end_date": "2023-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2023-10-01",
+                "end_date": "2024-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2024-10-01",
+                "end_date": "2025-09-30"
+              }
+            ]
+          }
+        ]
+      },
+      "request_payload_sha256": "7d4560c52618b8296d137f3341a050ce527ece0308e1ee2ebb21d306f58287c4",
       "relative_path": "usaspending_umich_fy22_25.jsonl",
-      "sha256": "9d6087d6c7f152ad32f5271839acf49aefdfe63d3a119ad987d55fc9f528c083",
-      "byte_size": 5877106,
+      "sha256": "aea60abe051dbf1190b59bc77466e1f39df5f998543702412424378155ae7b16",
+      "byte_size": 5961088,
       "row_count": 2822,
-      "retrieved_utc": "2026-12-06T23:55:12Z",
-      "http_date": "Sun, 06 Dec 2026 23:55:11 GMT",
+      "retrieved_utc": "2026-12-07T22:23:38Z",
+      "http_date": "Mon, 07 Dec 2026 22:23:38 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "action_window": [
         "2021-10-01",
         "2025-09-30"
+      ],
+      "award_type_codes": [
+        "02",
+        "03",
+        "04",
+        "05",
+        "F001",
+        "F002"
       ]
     },
     {
@@ -57,13 +305,85 @@
       "institution_name": "University of Minnesota",
       "uei": "KABJZBBJ4B54",
       "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
-      "request_payload_sha256": "b0dfbc8fc6c24cf7fd1fcc65e905a50b61de2c5178fbb79dd21a2352ee6ecb3b",
+      "paginated_request_spec": {
+        "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+        "pagination_strategy": "per_fiscal_year_offset",
+        "limit": 500,
+        "sort_field": "appl_id",
+        "sort_order": "asc",
+        "include_fields": [
+          "ApplId",
+          "ProjectNum",
+          "CoreProjectNum",
+          "ActivityCode",
+          "FiscalYear",
+          "AwardAmount",
+          "DirectCostAmt",
+          "IndirectCostAmt",
+          "ProjectStartDate",
+          "ProjectEndDate",
+          "BudgetStart",
+          "BudgetEnd",
+          "AwardNoticeDate",
+          "IsActive",
+          "ProjectTitle",
+          "Organization",
+          "AgencyIcAdmin",
+          "AgencyIcFundings",
+          "SubprojectId"
+        ],
+        "partitions": [
+          {
+            "criteria": {
+              "fiscal_years": [
+                2022
+              ],
+              "org_names": [
+                "UNIVERSITY OF MINNESOTA"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2023
+              ],
+              "org_names": [
+                "UNIVERSITY OF MINNESOTA"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2024
+              ],
+              "org_names": [
+                "UNIVERSITY OF MINNESOTA"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2025
+              ],
+              "org_names": [
+                "UNIVERSITY OF MINNESOTA"
+              ]
+            }
+          }
+        ]
+      },
+      "request_payload_sha256": "fe9f60fbc8f059ab0f80a88e9b0706d4b9a25e770a1e0a5100ea6595d4006b44",
       "relative_path": "nih_reporter_umn_fy22_25.jsonl",
       "sha256": "c7eb5f771a97700e083023dbf63846bef676e82e8654deda8a0caabb23fd7f49",
       "byte_size": 5154292,
       "row_count": 3641,
-      "retrieved_utc": "2026-12-06T23:55:17Z",
-      "http_date": "Sun, 06 Dec 2026 23:55:17 GMT",
+      "retrieved_utc": "2026-12-07T22:23:47Z",
+      "http_date": "Mon, 07 Dec 2026 22:23:46 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "fiscal_years": [
         2022,
         2023,
@@ -78,16 +398,103 @@
       "institution_name": "University of Minnesota",
       "uei": "KABJZBBJ4B54",
       "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
-      "request_payload_sha256": "2a854085f30556d4e3c9d7335e88f5dc1407fbd10cec1db7d349c96392598e34",
+      "paginated_request_spec": {
+        "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "pagination_strategy": "per_fiscal_year_page",
+        "limit": 100,
+        "sort": "Award ID",
+        "order": "asc",
+        "fields": [
+          "Award ID",
+          "Recipient Name",
+          "Recipient UEI",
+          "Award Type",
+          "Start Date",
+          "End Date",
+          "Award Amount",
+          "Total Outlays",
+          "Awarding Agency",
+          "Awarding Sub Agency",
+          "Assistance Listing",
+          "Description",
+          "generated_internal_id"
+        ],
+        "base_filters": {
+          "award_type_codes": [
+            "02",
+            "03",
+            "04",
+            "05",
+            "F001",
+            "F002"
+          ],
+          "agencies": [
+            {
+              "type": "awarding",
+              "tier": "subtier",
+              "name": "National Institutes of Health",
+              "toptier_name": "Department of Health and Human Services"
+            }
+          ],
+          "recipient_search_text": [
+            "KABJZBBJ4B54"
+          ]
+        },
+        "partitions": [
+          {
+            "time_period": [
+              {
+                "start_date": "2021-10-01",
+                "end_date": "2022-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2022-10-01",
+                "end_date": "2023-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2023-10-01",
+                "end_date": "2024-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2024-10-01",
+                "end_date": "2025-09-30"
+              }
+            ]
+          }
+        ]
+      },
+      "request_payload_sha256": "3d05b7a6e30cb95821ef1de39d0e969842203cd9b7d32e1f76b2581ce14e48f8",
       "relative_path": "usaspending_umn_fy22_25.jsonl",
-      "sha256": "fb58cbdce9ad20e1319ee4fbd3180df785acb88d78b8718deb41b38aaf8ec146",
-      "byte_size": 3260994,
+      "sha256": "e8aaaea312a2a50eb98c8846faa52045e15425dd173d42c6939f634fdec7d4d5",
+      "byte_size": 3308920,
       "row_count": 1610,
-      "retrieved_utc": "2026-12-06T23:56:02Z",
-      "http_date": "Sun, 06 Dec 2026 23:56:02 GMT",
+      "retrieved_utc": "2026-12-07T22:25:45Z",
+      "http_date": "Mon, 07 Dec 2026 22:25:45 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "action_window": [
         "2021-10-01",
         "2025-09-30"
+      ],
+      "award_type_codes": [
+        "02",
+        "03",
+        "04",
+        "05",
+        "F001",
+        "F002"
       ]
     },
     {
@@ -97,13 +504,85 @@
       "institution_name": "UT Southwestern Medical Center",
       "uei": "YZJ6DKPM4W63",
       "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
-      "request_payload_sha256": "08686bf13479847f9c3eb32127730b7407ebc11f348706f47a6f95b1379c7985",
+      "paginated_request_spec": {
+        "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+        "pagination_strategy": "per_fiscal_year_offset",
+        "limit": 500,
+        "sort_field": "appl_id",
+        "sort_order": "asc",
+        "include_fields": [
+          "ApplId",
+          "ProjectNum",
+          "CoreProjectNum",
+          "ActivityCode",
+          "FiscalYear",
+          "AwardAmount",
+          "DirectCostAmt",
+          "IndirectCostAmt",
+          "ProjectStartDate",
+          "ProjectEndDate",
+          "BudgetStart",
+          "BudgetEnd",
+          "AwardNoticeDate",
+          "IsActive",
+          "ProjectTitle",
+          "Organization",
+          "AgencyIcAdmin",
+          "AgencyIcFundings",
+          "SubprojectId"
+        ],
+        "partitions": [
+          {
+            "criteria": {
+              "fiscal_years": [
+                2022
+              ],
+              "org_names": [
+                "UT SOUTHWESTERN MEDICAL CENTER"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2023
+              ],
+              "org_names": [
+                "UT SOUTHWESTERN MEDICAL CENTER"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2024
+              ],
+              "org_names": [
+                "UT SOUTHWESTERN MEDICAL CENTER"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2025
+              ],
+              "org_names": [
+                "UT SOUTHWESTERN MEDICAL CENTER"
+              ]
+            }
+          }
+        ]
+      },
+      "request_payload_sha256": "0a9014ecc4c11173ca1c93a70291b170209a1a1092b30c5e4694eb584a0101f0",
       "relative_path": "nih_reporter_utsw_fy22_25.jsonl",
       "sha256": "b5c164d0a02129b5d29d851fc46e7d4001f9ecf9e6448e6d130273137af41191",
       "byte_size": 3927351,
       "row_count": 2787,
-      "retrieved_utc": "2026-12-06T23:56:06Z",
-      "http_date": "Sun, 06 Dec 2026 23:56:06 GMT",
+      "retrieved_utc": "2026-12-07T22:25:51Z",
+      "http_date": "Mon, 07 Dec 2026 22:25:51 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "fiscal_years": [
         2022,
         2023,
@@ -118,16 +597,103 @@
       "institution_name": "UT Southwestern Medical Center",
       "uei": "YZJ6DKPM4W63",
       "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
-      "request_payload_sha256": "0202137528413aa0f313b8b252a728a845c4fb32a2d8ff0c2192667526bb0487",
+      "paginated_request_spec": {
+        "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "pagination_strategy": "per_fiscal_year_page",
+        "limit": 100,
+        "sort": "Award ID",
+        "order": "asc",
+        "fields": [
+          "Award ID",
+          "Recipient Name",
+          "Recipient UEI",
+          "Award Type",
+          "Start Date",
+          "End Date",
+          "Award Amount",
+          "Total Outlays",
+          "Awarding Agency",
+          "Awarding Sub Agency",
+          "Assistance Listing",
+          "Description",
+          "generated_internal_id"
+        ],
+        "base_filters": {
+          "award_type_codes": [
+            "02",
+            "03",
+            "04",
+            "05",
+            "F001",
+            "F002"
+          ],
+          "agencies": [
+            {
+              "type": "awarding",
+              "tier": "subtier",
+              "name": "National Institutes of Health",
+              "toptier_name": "Department of Health and Human Services"
+            }
+          ],
+          "recipient_search_text": [
+            "YZJ6DKPM4W63"
+          ]
+        },
+        "partitions": [
+          {
+            "time_period": [
+              {
+                "start_date": "2021-10-01",
+                "end_date": "2022-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2022-10-01",
+                "end_date": "2023-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2023-10-01",
+                "end_date": "2024-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2024-10-01",
+                "end_date": "2025-09-30"
+              }
+            ]
+          }
+        ]
+      },
+      "request_payload_sha256": "81baea429c46440bbbfdbe3905aa41d03698f9f3a5954ca883934ff89726cc9e",
       "relative_path": "usaspending_utsw_fy22_25.jsonl",
-      "sha256": "d6c5c7700188137a026b45f689b32e8278e4fecc7d17dd03a06d9c7aa9b5f8f7",
-      "byte_size": 2523731,
+      "sha256": "68fbaa320d5de571cdecc54a379d8a8ecbc3d467b6c6a95bd42f8d2be07c66da",
+      "byte_size": 2560087,
       "row_count": 1240,
-      "retrieved_utc": "2026-12-06T23:56:39Z",
-      "http_date": "Sun, 06 Dec 2026 23:56:38 GMT",
+      "retrieved_utc": "2026-12-07T22:27:36Z",
+      "http_date": "Mon, 07 Dec 2026 22:27:36 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "action_window": [
         "2021-10-01",
         "2025-09-30"
+      ],
+      "award_type_codes": [
+        "02",
+        "03",
+        "04",
+        "05",
+        "F001",
+        "F002"
       ]
     },
     {
@@ -137,13 +703,85 @@
       "institution_name": "UT MD Anderson Cancer Center",
       "uei": "S3GMKS8ELA16",
       "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
-      "request_payload_sha256": "42f0bf127074c610598074f8dac720d74b5613c10c0060a6dbd5974ccfe12b24",
+      "paginated_request_spec": {
+        "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+        "pagination_strategy": "per_fiscal_year_offset",
+        "limit": 500,
+        "sort_field": "appl_id",
+        "sort_order": "asc",
+        "include_fields": [
+          "ApplId",
+          "ProjectNum",
+          "CoreProjectNum",
+          "ActivityCode",
+          "FiscalYear",
+          "AwardAmount",
+          "DirectCostAmt",
+          "IndirectCostAmt",
+          "ProjectStartDate",
+          "ProjectEndDate",
+          "BudgetStart",
+          "BudgetEnd",
+          "AwardNoticeDate",
+          "IsActive",
+          "ProjectTitle",
+          "Organization",
+          "AgencyIcAdmin",
+          "AgencyIcFundings",
+          "SubprojectId"
+        ],
+        "partitions": [
+          {
+            "criteria": {
+              "fiscal_years": [
+                2022
+              ],
+              "org_names": [
+                "UNIVERSITY OF TX MD ANDERSON CAN CTR"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2023
+              ],
+              "org_names": [
+                "UNIVERSITY OF TX MD ANDERSON CAN CTR"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2024
+              ],
+              "org_names": [
+                "UNIVERSITY OF TX MD ANDERSON CAN CTR"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2025
+              ],
+              "org_names": [
+                "UNIVERSITY OF TX MD ANDERSON CAN CTR"
+              ]
+            }
+          }
+        ]
+      },
+      "request_payload_sha256": "edc55077e7e3fe5f510bb647df0826847ad435a2075c445c61a831226af21b6e",
       "relative_path": "nih_reporter_mdanderson_fy22_25.jsonl",
       "sha256": "151254b4841c7e985f25d70fd3fae8c8f6ab6fbd4d0cc81a5bb0078e9d9d236c",
       "byte_size": 2768163,
       "row_count": 1988,
-      "retrieved_utc": "2026-12-06T23:56:41Z",
-      "http_date": "Sun, 06 Dec 2026 23:56:41 GMT",
+      "retrieved_utc": "2026-12-07T22:27:39Z",
+      "http_date": "Mon, 07 Dec 2026 22:27:39 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "fiscal_years": [
         2022,
         2023,
@@ -158,16 +796,103 @@
       "institution_name": "UT MD Anderson Cancer Center",
       "uei": "S3GMKS8ELA16",
       "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
-      "request_payload_sha256": "cc148f99acecfe0a20d246f414ff20efe7db58489da9e0154e3033ec08f13b65",
+      "paginated_request_spec": {
+        "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "pagination_strategy": "per_fiscal_year_page",
+        "limit": 100,
+        "sort": "Award ID",
+        "order": "asc",
+        "fields": [
+          "Award ID",
+          "Recipient Name",
+          "Recipient UEI",
+          "Award Type",
+          "Start Date",
+          "End Date",
+          "Award Amount",
+          "Total Outlays",
+          "Awarding Agency",
+          "Awarding Sub Agency",
+          "Assistance Listing",
+          "Description",
+          "generated_internal_id"
+        ],
+        "base_filters": {
+          "award_type_codes": [
+            "02",
+            "03",
+            "04",
+            "05",
+            "F001",
+            "F002"
+          ],
+          "agencies": [
+            {
+              "type": "awarding",
+              "tier": "subtier",
+              "name": "National Institutes of Health",
+              "toptier_name": "Department of Health and Human Services"
+            }
+          ],
+          "recipient_search_text": [
+            "S3GMKS8ELA16"
+          ]
+        },
+        "partitions": [
+          {
+            "time_period": [
+              {
+                "start_date": "2021-10-01",
+                "end_date": "2022-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2022-10-01",
+                "end_date": "2023-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2023-10-01",
+                "end_date": "2024-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2024-10-01",
+                "end_date": "2025-09-30"
+              }
+            ]
+          }
+        ]
+      },
+      "request_payload_sha256": "85646e3eca46ff7adbc8c2851e666461b4a3f431c21a925da7308eeff6db101f",
       "relative_path": "usaspending_mdanderson_fy22_25.jsonl",
-      "sha256": "b7bb629f86c11628b57b2f5877e8ba67cc496494cebae2617b1aa972656db1c9",
-      "byte_size": 1599717,
+      "sha256": "68e2b86edaca8815e1386af1e091f4156976505f6a714733a924b8e04fc409ab",
+      "byte_size": 1622877,
       "row_count": 780,
-      "retrieved_utc": "2026-12-06T23:56:59Z",
-      "http_date": "Sun, 06 Dec 2026 23:56:59 GMT",
+      "retrieved_utc": "2026-12-07T22:28:35Z",
+      "http_date": "Mon, 07 Dec 2026 22:28:35 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "action_window": [
         "2021-10-01",
         "2025-09-30"
+      ],
+      "award_type_codes": [
+        "02",
+        "03",
+        "04",
+        "05",
+        "F001",
+        "F002"
       ]
     },
     {
@@ -177,13 +902,85 @@
       "institution_name": "Johns Hopkins University",
       "uei": "FTMTDMBR29C7",
       "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
-      "request_payload_sha256": "afba555b22a750838b6840a8483503d50e32f6bc888c52b7a19b38fbc10db9be",
+      "paginated_request_spec": {
+        "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+        "pagination_strategy": "per_fiscal_year_offset",
+        "limit": 500,
+        "sort_field": "appl_id",
+        "sort_order": "asc",
+        "include_fields": [
+          "ApplId",
+          "ProjectNum",
+          "CoreProjectNum",
+          "ActivityCode",
+          "FiscalYear",
+          "AwardAmount",
+          "DirectCostAmt",
+          "IndirectCostAmt",
+          "ProjectStartDate",
+          "ProjectEndDate",
+          "BudgetStart",
+          "BudgetEnd",
+          "AwardNoticeDate",
+          "IsActive",
+          "ProjectTitle",
+          "Organization",
+          "AgencyIcAdmin",
+          "AgencyIcFundings",
+          "SubprojectId"
+        ],
+        "partitions": [
+          {
+            "criteria": {
+              "fiscal_years": [
+                2022
+              ],
+              "org_names": [
+                "JOHNS HOPKINS UNIVERSITY"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2023
+              ],
+              "org_names": [
+                "JOHNS HOPKINS UNIVERSITY"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2024
+              ],
+              "org_names": [
+                "JOHNS HOPKINS UNIVERSITY"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2025
+              ],
+              "org_names": [
+                "JOHNS HOPKINS UNIVERSITY"
+              ]
+            }
+          }
+        ]
+      },
+      "request_payload_sha256": "7fa0ed6c5d81355fb1f78db96c3054a482f9b8bda9243332f064551902ef8bbe",
       "relative_path": "nih_reporter_jhu_fy22_25.jsonl",
       "sha256": "d21fc6aa0532c48ea877364b28b295aa9bd72fb7f322ec848631800c6516b4eb",
       "byte_size": 10099000,
       "row_count": 7105,
-      "retrieved_utc": "2026-12-06T23:57:16Z",
-      "http_date": "Sun, 06 Dec 2026 23:57:16 GMT",
+      "retrieved_utc": "2026-12-07T22:28:48Z",
+      "http_date": "Mon, 07 Dec 2026 22:28:48 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "fiscal_years": [
         2022,
         2023,
@@ -198,16 +995,103 @@
       "institution_name": "Johns Hopkins University",
       "uei": "FTMTDMBR29C7",
       "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
-      "request_payload_sha256": "76c5b9dfd1e031bda283716500726b6c0b475b4319599007207f697710b4bfce",
+      "paginated_request_spec": {
+        "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "pagination_strategy": "per_fiscal_year_page",
+        "limit": 100,
+        "sort": "Award ID",
+        "order": "asc",
+        "fields": [
+          "Award ID",
+          "Recipient Name",
+          "Recipient UEI",
+          "Award Type",
+          "Start Date",
+          "End Date",
+          "Award Amount",
+          "Total Outlays",
+          "Awarding Agency",
+          "Awarding Sub Agency",
+          "Assistance Listing",
+          "Description",
+          "generated_internal_id"
+        ],
+        "base_filters": {
+          "award_type_codes": [
+            "02",
+            "03",
+            "04",
+            "05",
+            "F001",
+            "F002"
+          ],
+          "agencies": [
+            {
+              "type": "awarding",
+              "tier": "subtier",
+              "name": "National Institutes of Health",
+              "toptier_name": "Department of Health and Human Services"
+            }
+          ],
+          "recipient_search_text": [
+            "FTMTDMBR29C7"
+          ]
+        },
+        "partitions": [
+          {
+            "time_period": [
+              {
+                "start_date": "2021-10-01",
+                "end_date": "2022-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2022-10-01",
+                "end_date": "2023-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2023-10-01",
+                "end_date": "2024-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2024-10-01",
+                "end_date": "2025-09-30"
+              }
+            ]
+          }
+        ]
+      },
+      "request_payload_sha256": "0b80b6e3b5ecb9f314fb13307304423dfd863a42015564e4f9a5d619c2256cab",
       "relative_path": "usaspending_jhu_fy22_25.jsonl",
-      "sha256": "c671ec2e588f861459e7b681fc60593c2a1ca6d48ba0c4c9b861f1d57721f064",
-      "byte_size": 6489219,
+      "sha256": "5fb928f383da891e4ef8ce09d2c8eab550825763a23085ee3582191cea97f2d0",
+      "byte_size": 6584893,
       "row_count": 3178,
-      "retrieved_utc": "2026-12-06T23:58:32Z",
-      "http_date": "Sun, 06 Dec 2026 23:58:32 GMT",
+      "retrieved_utc": "2026-12-07T22:37:07Z",
+      "http_date": "Mon, 07 Dec 2026 22:37:07 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "action_window": [
         "2021-10-01",
         "2025-09-30"
+      ],
+      "award_type_codes": [
+        "02",
+        "03",
+        "04",
+        "05",
+        "F001",
+        "F002"
       ]
     },
     {
@@ -217,13 +1101,85 @@
       "institution_name": "UC San Francisco (UCSF)",
       "uei": "KMH5K9V7S518",
       "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
-      "request_payload_sha256": "1bb942734dc66ca1db5dc5f926cafaa2c700b6c1d8fe79fc6acb0b344bd8de84",
+      "paginated_request_spec": {
+        "endpoint": "https://api.reporter.nih.gov/v2/projects/search",
+        "pagination_strategy": "per_fiscal_year_offset",
+        "limit": 500,
+        "sort_field": "appl_id",
+        "sort_order": "asc",
+        "include_fields": [
+          "ApplId",
+          "ProjectNum",
+          "CoreProjectNum",
+          "ActivityCode",
+          "FiscalYear",
+          "AwardAmount",
+          "DirectCostAmt",
+          "IndirectCostAmt",
+          "ProjectStartDate",
+          "ProjectEndDate",
+          "BudgetStart",
+          "BudgetEnd",
+          "AwardNoticeDate",
+          "IsActive",
+          "ProjectTitle",
+          "Organization",
+          "AgencyIcAdmin",
+          "AgencyIcFundings",
+          "SubprojectId"
+        ],
+        "partitions": [
+          {
+            "criteria": {
+              "fiscal_years": [
+                2022
+              ],
+              "org_names": [
+                "UNIVERSITY OF CALIFORNIA, SAN FRANCISCO"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2023
+              ],
+              "org_names": [
+                "UNIVERSITY OF CALIFORNIA, SAN FRANCISCO"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2024
+              ],
+              "org_names": [
+                "UNIVERSITY OF CALIFORNIA, SAN FRANCISCO"
+              ]
+            }
+          },
+          {
+            "criteria": {
+              "fiscal_years": [
+                2025
+              ],
+              "org_names": [
+                "UNIVERSITY OF CALIFORNIA, SAN FRANCISCO"
+              ]
+            }
+          }
+        ]
+      },
+      "request_payload_sha256": "ef5963df38f1d37bb4e644da19f3e74727315bfa42d9dadf754eb77736639ae5",
       "relative_path": "nih_reporter_ucsf_fy22_25.jsonl",
       "sha256": "21a543e5008117b032a711a9fcce2d0b33cfd352a6a75900f914447f214b7bd7",
       "byte_size": 10106997,
       "row_count": 7030,
-      "retrieved_utc": "2026-12-06T23:58:45Z",
-      "http_date": "Sun, 06 Dec 2026 23:58:45 GMT",
+      "retrieved_utc": "2026-12-07T22:37:25Z",
+      "http_date": "Mon, 07 Dec 2026 22:37:25 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "fiscal_years": [
         2022,
         2023,
@@ -238,16 +1194,103 @@
       "institution_name": "UC San Francisco (UCSF)",
       "uei": "KMH5K9V7S518",
       "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
-      "request_payload_sha256": "8edfa66b96c95c1e6cfa61be3e0e9dec81d19113776a4ce428e1b39ad68b1e66",
+      "paginated_request_spec": {
+        "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "pagination_strategy": "per_fiscal_year_page",
+        "limit": 100,
+        "sort": "Award ID",
+        "order": "asc",
+        "fields": [
+          "Award ID",
+          "Recipient Name",
+          "Recipient UEI",
+          "Award Type",
+          "Start Date",
+          "End Date",
+          "Award Amount",
+          "Total Outlays",
+          "Awarding Agency",
+          "Awarding Sub Agency",
+          "Assistance Listing",
+          "Description",
+          "generated_internal_id"
+        ],
+        "base_filters": {
+          "award_type_codes": [
+            "02",
+            "03",
+            "04",
+            "05",
+            "F001",
+            "F002"
+          ],
+          "agencies": [
+            {
+              "type": "awarding",
+              "tier": "subtier",
+              "name": "National Institutes of Health",
+              "toptier_name": "Department of Health and Human Services"
+            }
+          ],
+          "recipient_search_text": [
+            "KMH5K9V7S518"
+          ]
+        },
+        "partitions": [
+          {
+            "time_period": [
+              {
+                "start_date": "2021-10-01",
+                "end_date": "2022-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2022-10-01",
+                "end_date": "2023-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2023-10-01",
+                "end_date": "2024-09-30"
+              }
+            ]
+          },
+          {
+            "time_period": [
+              {
+                "start_date": "2024-10-01",
+                "end_date": "2025-09-30"
+              }
+            ]
+          }
+        ]
+      },
+      "request_payload_sha256": "66a4e5bd6135cea88ebf08dfcb0e8cc0fc601bba008dfd39bd48a4fb3b234bf9",
       "relative_path": "usaspending_ucsf_fy22_25.jsonl",
-      "sha256": "0409a0b1afa5a2dad8051b9a1fc1d1f2d59a3db8f938c5daf254bbf798e649b5",
-      "byte_size": 6247650,
+      "sha256": "15cc54b496428e8644caa279f922bf826cf4e74e21e6ae83d12b72182ce648fe",
+      "byte_size": 6337704,
       "row_count": 3006,
-      "retrieved_utc": "2026-12-07T00:00:06Z",
-      "http_date": "Mon, 07 Dec 2026 00:00:05 GMT",
+      "retrieved_utc": "2026-12-07T22:44:01Z",
+      "http_date": "Mon, 07 Dec 2026 22:44:01 GMT",
+      "http_date_status": "observed",
+      "agency_publication_date": null,
       "action_window": [
         "2021-10-01",
         "2025-09-30"
+      ],
+      "award_type_codes": [
+        "02",
+        "03",
+        "04",
+        "05",
+        "F001",
+        "F002"
       ]
     }
   ]
