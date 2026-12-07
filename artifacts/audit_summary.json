@@ -208,7 +208,7 @@
     }
   ],
   "fa_compliance": {
-    "methodology_note": "Evaluates observed indirect_cost_amt / direct_cost_amt on non-subproject NIH RePORTER awards with direct_cost_amt > 0. Because statutory 8% training/career caps apply to Modified Total Direct Costs (MTDC <= Direct Costs), an observed indirect/direct ratio > 8.05% is a conservative exception screen warranting budget-schedule review (e.g., mixed supplements).",
+    "methodology_note": "Evaluates observed indirect_cost_amt / direct_cost_amt on non-subproject NIH RePORTER awards with direct_cost_amt > 0. Because statutory 8% training/career caps apply to Modified Total Direct Costs (MTDC <= Direct Costs), an observed indirect/direct ratio > 8.05% is a conservative exception screen\u2014not proof of noncompliance\u2014warranting Notice-of-Award budget-schedule review (e.g., K-series unobligated carryover offsets that reduce current-year direct_cost_amt while indirect_cost_amt remains fixed at 8% of the unreduced direct base).",
     "training_career_awards_tested": 5366,
     "training_career_exceeds_8pct_count": 15,
     "training_career_exceeds_8pct_rate": 0.28,
@@ -643,9 +643,15 @@
       }
     ]
   },
+  "limitations": [
+    "Cross-system reconciliation pairs windowed FY 2022\u2013FY 2025 NIH RePORTER parent project-year obligations against USASpending.gov cumulative life-of-award obligations; pre-FY 2022 start dates and post-FY 2025 continuations are explicitly classified separately rather than counted as control errors.",
+    "Outlay liquidation controls exclude pre-FY 2022 awards because Treasury DATA Act outlay reporting coverage was incomplete prior to FY 2022; PI institutional transfers to institutions outside this 6-AMC cohort can also produce unliquidated closeout balances or de-obligation variances.",
+    "Observed indirect/direct ratios > 8.05% on NIH training/career mechanisms are conservative screening exceptions (not automatic noncompliance findings), because Notice-of-Award carryover offsets can reduce direct_cost_amt while indirect_cost_amt remains pegged to 8% of the unreduced direct base.",
+    "Sub-awards and single-audit (FAC) findings are outside scope of this no-API-key release (api.fac.gov requires an api.data.gov key)."
+  ],
   "empirical_bayes_department_fa": {
-    "n_r01_award_rows": 11376,
-    "n_departments_modeled": 180,
+    "n_r01_award_rows": 11126,
+    "n_departments_modeled": 175,
     "top20_raw_median_awards": 36.5,
     "top20_eb_median_awards": 46.5,
     "top20_departments_displaced": 2,
@@ -653,23 +659,23 @@
       {
         "institution_slug": "utsw",
         "institution_name": "UT Southwestern Medical Center",
-        "n_departments": 28,
-        "prior_mean_r01_fa_pct": 53.21,
-        "between_dept_sd_pct": 7.6
+        "n_departments": 27,
+        "prior_mean_r01_fa_pct": 54.05,
+        "between_dept_sd_pct": 7.35
       },
       {
         "institution_slug": "mdanderson",
         "institution_name": "UT MD Anderson Cancer Center",
-        "n_departments": 20,
-        "prior_mean_r01_fa_pct": 52.07,
-        "between_dept_sd_pct": 4.98
+        "n_departments": 19,
+        "prior_mean_r01_fa_pct": 51.83,
+        "between_dept_sd_pct": 5.09
       },
       {
         "institution_slug": "jhu",
         "institution_name": "Johns Hopkins University",
-        "n_departments": 35,
-        "prior_mean_r01_fa_pct": 51.35,
-        "between_dept_sd_pct": 4.69
+        "n_departments": 34,
+        "prior_mean_r01_fa_pct": 51.51,
+        "between_dept_sd_pct": 4.68
       },
       {
         "institution_slug": "ucsf",
@@ -681,16 +687,16 @@
       {
         "institution_slug": "umich",
         "institution_name": "University of Michigan (Ann Arbor)",
-        "n_departments": 37,
-        "prior_mean_r01_fa_pct": 47.89,
-        "between_dept_sd_pct": 3.33
+        "n_departments": 36,
+        "prior_mean_r01_fa_pct": 48.11,
+        "between_dept_sd_pct": 3.16
       },
       {
         "institution_slug": "umn",
         "institution_name": "University of Minnesota",
-        "n_departments": 34,
-        "prior_mean_r01_fa_pct": 45.32,
-        "between_dept_sd_pct": 5.23
+        "n_departments": 33,
+        "prior_mean_r01_fa_pct": 45.5,
+        "between_dept_sd_pct": 5.18
       }
     ],
     "largest_shrinkage_examples": [
@@ -700,10 +706,10 @@
         "dept_type": "VETERINARY SCIENCES",
         "n_r01_awards": 5,
         "raw_mean_fa_pct": 18.8,
-        "eb_mean_fa_pct": 41.25,
-        "shrinkage_pp": 22.45,
-        "reliability_weight": 0.325,
-        "institution_prior_pct": 52.07
+        "eb_mean_fa_pct": 40.76,
+        "shrinkage_pp": 21.96,
+        "reliability_weight": 0.335,
+        "institution_prior_pct": 51.83
       },
       {
         "institution_slug": "jhu",
@@ -711,10 +717,10 @@
         "dept_type": "EMERGENCY MEDICINE",
         "n_r01_awards": 3,
         "raw_mean_fa_pct": 25.0,
-        "eb_mean_fa_pct": 44.07,
-        "shrinkage_pp": 19.07,
-        "reliability_weight": 0.276,
-        "institution_prior_pct": 51.35
+        "eb_mean_fa_pct": 44.16,
+        "shrinkage_pp": 19.17,
+        "reliability_weight": 0.277,
+        "institution_prior_pct": 51.51
       },
       {
         "institution_slug": "mdanderson",
@@ -722,10 +728,10 @@
         "dept_type": "PUBLIC HEALTH & PREV MEDICINE",
         "n_r01_awards": 18,
         "raw_mean_fa_pct": 29.02,
-        "eb_mean_fa_pct": 39.15,
-        "shrinkage_pp": 10.13,
-        "reliability_weight": 0.56,
-        "institution_prior_pct": 52.07
+        "eb_mean_fa_pct": 38.79,
+        "shrinkage_pp": 9.78,
+        "reliability_weight": 0.571,
+        "institution_prior_pct": 51.83
       },
       {
         "institution_slug": "ucsf",
@@ -750,26 +756,15 @@
         "institution_prior_pct": 51.12
       },
       {
-        "institution_slug": "utsw",
-        "institution_name": "UT Southwestern Medical Center",
-        "dept_type": "NONE",
-        "n_r01_awards": 21,
-        "raw_mean_fa_pct": 25.99,
-        "eb_mean_fa_pct": 34.18,
-        "shrinkage_pp": 8.2,
-        "reliability_weight": 0.699,
-        "institution_prior_pct": 53.21
-      },
-      {
         "institution_slug": "jhu",
         "institution_name": "Johns Hopkins University",
         "dept_type": "PHYSICAL MEDICINE & REHAB",
         "n_r01_awards": 5,
         "raw_mean_fa_pct": 63.31,
-        "eb_mean_fa_pct": 56.0,
-        "shrinkage_pp": -7.31,
-        "reliability_weight": 0.389,
-        "institution_prior_pct": 51.35
+        "eb_mean_fa_pct": 56.11,
+        "shrinkage_pp": -7.21,
+        "reliability_weight": 0.39,
+        "institution_prior_pct": 51.51
       },
       {
         "institution_slug": "mdanderson",
@@ -777,10 +772,10 @@
         "dept_type": "BIOMEDICAL ENGINEERING",
         "n_r01_awards": 6,
         "raw_mean_fa_pct": 62.5,
-        "eb_mean_fa_pct": 56.89,
-        "shrinkage_pp": -5.61,
-        "reliability_weight": 0.462,
-        "institution_prior_pct": 52.07
+        "eb_mean_fa_pct": 56.9,
+        "shrinkage_pp": -5.6,
+        "reliability_weight": 0.475,
+        "institution_prior_pct": 51.83
       },
       {
         "institution_slug": "utsw",
@@ -788,10 +783,10 @@
         "dept_type": "NUTRITION",
         "n_r01_awards": 3,
         "raw_mean_fa_pct": 64.0,
-        "eb_mean_fa_pct": 58.61,
-        "shrinkage_pp": -5.39,
-        "reliability_weight": 0.5,
-        "institution_prior_pct": 53.21
+        "eb_mean_fa_pct": 58.89,
+        "shrinkage_pp": -5.11,
+        "reliability_weight": 0.486,
+        "institution_prior_pct": 54.05
       },
       {
         "institution_slug": "umich",
@@ -799,21 +794,10 @@
         "dept_type": "CHEMISTRY",
         "n_r01_awards": 31,
         "raw_mean_fa_pct": 39.46,
-        "eb_mean_fa_pct": 43.83,
-        "shrinkage_pp": 4.37,
-        "reliability_weight": 0.482,
-        "institution_prior_pct": 47.89
-      },
-      {
-        "institution_slug": "umich",
-        "institution_name": "University of Michigan (Ann Arbor)",
-        "dept_type": "PHYSICS",
-        "n_r01_awards": 3,
-        "raw_mean_fa_pct": 52.63,
-        "eb_mean_fa_pct": 48.66,
-        "shrinkage_pp": -3.97,
-        "reliability_weight": 0.161,
-        "institution_prior_pct": 47.89
+        "eb_mean_fa_pct": 44.17,
+        "shrinkage_pp": 4.71,
+        "reliability_weight": 0.455,
+        "institution_prior_pct": 48.11
       },
       {
         "institution_slug": "utsw",
@@ -821,10 +805,32 @@
         "dept_type": "PHYSICAL MEDICINE & REHAB",
         "n_r01_awards": 7,
         "raw_mean_fa_pct": 46.48,
-        "eb_mean_fa_pct": 50.02,
-        "shrinkage_pp": 3.54,
-        "reliability_weight": 0.474,
-        "institution_prior_pct": 53.21
+        "eb_mean_fa_pct": 50.58,
+        "shrinkage_pp": 4.1,
+        "reliability_weight": 0.458,
+        "institution_prior_pct": 54.05
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "dept_type": "PHYSICS",
+        "n_r01_awards": 3,
+        "raw_mean_fa_pct": 52.63,
+        "eb_mean_fa_pct": 48.78,
+        "shrinkage_pp": -3.85,
+        "reliability_weight": 0.149,
+        "institution_prior_pct": 48.11
+      },
+      {
+        "institution_slug": "umich",
+        "institution_name": "University of Michigan (Ann Arbor)",
+        "dept_type": "PHYSICAL MEDICINE & REHAB",
+        "n_r01_awards": 20,
+        "raw_mean_fa_pct": 41.88,
+        "eb_mean_fa_pct": 45.39,
+        "shrinkage_pp": 3.51,
+        "reliability_weight": 0.437,
+        "institution_prior_pct": 48.11
       }
     ]
   },

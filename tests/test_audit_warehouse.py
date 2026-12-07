@@ -110,3 +110,41 @@ def test_warehouse_sql_tieouts_and_committed_artifacts(tmp_path: Path) -> None:
     assert str(ws_exec["C3"].value).startswith("=Institution_Reconciliation!M")
     assert str(ws_exec["D2"].value) == "=ROUND(B2-C2,2)"
     assert str(ws_exec["D3"].value) == "=ROUND(B3-C3,2)"
+    # Independently verify Institution_Reconciliation rows sum to DuckDB control totals ($0.00 variance)
+    ws_inst = wb["Institution_Reconciliation"]
+    nih_sum = round(sum(float(ws_inst[f"L{r}"].value) for r in range(2, 8)), 2)
+    usa_sum = round(sum(float(ws_inst[f"M{r}"].value) for r in range(2, 8)), 2)
+    assert abs(nih_sum - float(ws_exec["B2"].value)) < 0.01
+    assert abs(usa_sum - float(ws_exec["B3"].value)) < 0.01
+
+
+def test_empirical_bayes_and_mus_invariants(tmp_path: Path) -> None:
+    if not DEFAULT_MANIFEST.exists():
+        pytest.skip("Run hydrate --write-manifest first.")
+    from federal_grant_audit.analytics import (
+        compute_eb_department_fa_shrinkage,
+        compute_mus_and_risk_triage,
+    )
+
+    conn, _ = build_warehouse(
+        raw_dir=DEFAULT_RAW_DIR,
+        manifest_path=DEFAULT_MANIFEST,
+        db_path=tmp_path / "test_invariants.duckdb",
+    )
+    try:
+        eb = compute_eb_department_fa_shrinkage(conn)
+        assert eb["n_departments_modeled"] >= 150
+        for ex in eb["largest_shrinkage_examples"]:
+            assert ex["dept_type"] not in ("NONE", "UNSPECIFIED")
+            assert 0.0 < ex["reliability_weight"] < 1.0
+            lo = min(ex["raw_mean_fa_pct"], ex["institution_prior_pct"]) - 0.02
+            hi = max(ex["raw_mean_fa_pct"], ex["institution_prior_pct"]) + 0.02
+            assert lo <= ex["eb_mean_fa_pct"] <= hi
+
+        mus1 = compute_mus_and_risk_triage(conn, sample_size=50, seed=20261206)
+        mus2 = compute_mus_and_risk_triage(conn, sample_size=50, seed=20261206)
+        assert [r["fain"] for r in mus1["mus_sample"]] == [r["fain"] for r in mus2["mus_sample"]]
+        assert mus1["mus_selected_obligations_usd"] == mus2["mus_selected_obligations_usd"]
+        assert mus1["mus_unique_awards_selected"] > 0
+    finally:
+        conn.close()

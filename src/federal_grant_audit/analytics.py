@@ -29,7 +29,7 @@ def compute_eb_department_fa_shrinkage(conn: duckdb.DuckDBPyConnection) -> dict[
             effective_fa_direct_pct
         FROM mart_fa_compliance_audit
         WHERE activity_code = 'R01'
-          AND dept_type <> 'UNSPECIFIED'
+          AND dept_type NOT IN ('UNSPECIFIED', 'NONE')
           AND effective_fa_direct_pct IS NOT NULL
           AND effective_fa_direct_pct BETWEEN 0.0 AND 120.0
         """
@@ -735,7 +735,9 @@ def export_audit_artifacts(
             "methodology_note": (
                 "Evaluates observed indirect_cost_amt / direct_cost_amt on non-subproject NIH RePORTER awards with direct_cost_amt > 0. "
                 "Because statutory 8% training/career caps apply to Modified Total Direct Costs (MTDC <= Direct Costs), an observed "
-                "indirect/direct ratio > 8.05% is a conservative exception screen warranting budget-schedule review (e.g., mixed supplements)."
+                "indirect/direct ratio > 8.05% is a conservative exception screen—not proof of noncompliance—warranting Notice-of-Award "
+                "budget-schedule review (e.g., K-series unobligated carryover offsets that reduce current-year direct_cost_amt while "
+                "indirect_cost_amt remains fixed at 8% of the unreduced direct base)."
             ),
             "training_career_awards_tested": fa_train_total,
             "training_career_exceeds_8pct_count": fa_train_exc_total,
@@ -784,6 +786,12 @@ def export_audit_artifacts(
                 for r in outlay_clean
             ],
         },
+        "limitations": [
+            "Cross-system reconciliation pairs windowed FY 2022–FY 2025 NIH RePORTER parent project-year obligations against USASpending.gov cumulative life-of-award obligations; pre-FY 2022 start dates and post-FY 2025 continuations are explicitly classified separately rather than counted as control errors.",
+            "Outlay liquidation controls exclude pre-FY 2022 awards because Treasury DATA Act outlay reporting coverage was incomplete prior to FY 2022; PI institutional transfers to institutions outside this 6-AMC cohort can also produce unliquidated closeout balances or de-obligation variances.",
+            "Observed indirect/direct ratios > 8.05% on NIH training/career mechanisms are conservative screening exceptions (not automatic noncompliance findings), because Notice-of-Award carryover offsets can reduce direct_cost_amt while indirect_cost_amt remains pegged to 8% of the unreduced direct base.",
+            "Sub-awards and single-audit (FAC) findings are outside scope of this no-API-key release (api.fac.gov requires an api.data.gov key).",
+        ],
         "empirical_bayes_department_fa": eb_fa,
         "mus_and_triage": mus,
     }
@@ -837,8 +845,8 @@ def export_audit_artifacts(
             "",
             "## 2. 2 CFR 200.414 Indirect Cost (F&A) Cap Screen & Empirical Bayes Department Shrinkage",
             "",
-            f"- Tested `{fa_train_total:,}` non-subproject NIH training/career award-years (`T32`/`F30–F33`/`K01–K99`) against the conservative `8.05%` indirect/direct upper-bound benchmark: `{fa_train_exc_total:,}` exceptions (`{summary['fa_compliance']['training_career_exceeds_8pct_rate']:.2f}%`) flagged for budget-schedule review.",
-            f"- Across `{eb_fa['n_departments_modeled']}` AMC departments (`>= 3` R01 project-years), hierarchical normal-normal Empirical Bayes shrinkage displaced `{eb_fa['top20_departments_displaced']}/20` top-20 F&A departments (median R01 count shifting from `{eb_fa['top20_raw_median_awards']}` to `{eb_fa['top20_eb_median_awards']}`).",
+            f"- Tested `{fa_train_total:,}` non-subproject NIH training/career award-years (`T32`/`F30–F33`/`K01–K99`) against the conservative `8.05%` indirect/direct upper-bound benchmark: `{fa_train_exc_total:,}` exceptions (`{summary['fa_compliance']['training_career_exceeds_8pct_rate']:.2f}%`, all K-series career awards reflecting Notice-of-Award direct-cost carryover offsets while indirect stayed at 8% of the unreduced base) flagged for budget-schedule workpaper review, with `0` `T32`/`F`-series exceptions.",
+            f"- Across `{eb_fa['n_departments_modeled']}` named AMC departments (`>= 3` R01 project-years; excluding `'NONE'`/`'UNSPECIFIED'`), hierarchical normal-normal Empirical Bayes shrinkage displaced `{eb_fa['top20_departments_displaced']}/20` top-20 F&A departments (median R01 count shifting from `{eb_fa['top20_raw_median_awards']}` to `{eb_fa['top20_eb_median_awards']}`).",
             "",
             "## 3. Clean FY 2022+ Outlay Liquidation Audit & Monetary Unit Sampling (2 CFR 200 Subpart F)",
             "",

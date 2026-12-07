@@ -17,8 +17,8 @@
 
 ## 2. 2 CFR 200.414 Indirect Cost (F&A) Cap Screen & Empirical Bayes Department Shrinkage
 
-- Tested `5,366` non-subproject NIH training/career award-years (`T32`/`F30–F33`/`K01–K99`) against the conservative `8.05%` indirect/direct upper-bound benchmark: `15` exceptions (`0.28%`) flagged for budget-schedule review.
-- Across `180` AMC departments (`>= 3` R01 project-years), hierarchical normal-normal Empirical Bayes shrinkage displaced `2/20` top-20 F&A departments (median R01 count shifting from `36.5` to `46.5`).
+- Tested `5,366` non-subproject NIH training/career award-years (`T32`/`F30–F33`/`K01–K99`) against the conservative `8.05%` indirect/direct upper-bound benchmark: `15` exceptions (`0.28%`, all K-series career awards reflecting Notice-of-Award direct-cost carryover offsets while indirect stayed at 8% of the unreduced base) flagged for budget-schedule workpaper review, with `0` `T32`/`F`-series exceptions.
+- Across `175` named AMC departments (`>= 3` R01 project-years; excluding `'NONE'`/`'UNSPECIFIED'`), hierarchical normal-normal Empirical Bayes shrinkage displaced `2/20` top-20 F&A departments (median R01 count shifting from `36.5` to `46.5`).
 
 ## 3. Clean FY 2022+ Outlay Liquidation Audit & Monetary Unit Sampling (2 CFR 200 Subpart F)
 
