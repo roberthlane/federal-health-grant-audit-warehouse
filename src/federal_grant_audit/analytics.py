@@ -1003,12 +1003,12 @@ def export_audit_artifacts(
         LIMIT 10
         """
     ).fetchall()
-    contract_keys = sum(int(r[2]) for r in scope_by_code if r[0] in ("N01", "N02"))
-    contract_usd = round(sum(float(r[4]) for r in scope_by_code if r[0] in ("N01", "N02")), 2)
-    ot_keys = sum(int(r[2]) for r in scope_by_code if r[0] == "OT2")
-    ot_usd = round(sum(float(r[4]) for r in scope_by_code if r[0] == "OT2"), 2)
-    inst_excl_keys = contract_keys + ot_keys
-    inst_excl_usd = round(contract_usd + ot_usd, 2)
+    contract_keys = sum(int(r[2]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_CONTRACT")
+    contract_usd = round(sum(float(r[4]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_CONTRACT"), 2)
+    ot_keys = sum(int(r[2]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_OT")
+    ot_usd = round(sum(float(r[4]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_OT"), 2)
+    inst_excl_keys = sum(int(r[2]) for r in scope_by_code)
+    inst_excl_usd = round(sum(float(r[4]) for r in scope_by_code), 2)
     non_nih_ag_keys = sum(int(r[1]) for r in scope_by_non_nih_agency)
     non_nih_ag_parent_rows = sum(int(r[2]) for r in scope_by_non_nih_agency)
     non_nih_ag_sub_rows = sum(int(r[3]) for r in scope_by_non_nih_agency)

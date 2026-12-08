@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 import datetime as dt
 from email.utils import parsedate_to_datetime
+import fcntl
 import hashlib
 import json
 import math
@@ -14,6 +16,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -100,12 +103,54 @@ class ManifestError(ValueError):
     """Raised when source_manifest.json, raw row contents, or API pagination fails fail-closed validation."""
 
 
+_PROCESS_LOCKS_GUARD = threading.Lock()
+_PROCESS_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _get_thread_lock(lock_file: Path) -> threading.Lock:
+    key = Path(os.path.abspath(str(lock_file)))
+    with _PROCESS_LOCKS_GUARD:
+        lock = _PROCESS_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROCESS_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def _snapshot_writer_lock(lock_file: Path) -> Iterator[None]:
+    """Serialize snapshot writers across BOTH threads and separate OS processes via threading.Lock + fcntl.flock."""
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    tlock = _get_thread_lock(lock_file)
+    with tlock:
+        fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def _reject_nonfinite_json_constant(token: str) -> Any:
     raise ManifestError(f"Non-finite JSON numeric constant not allowed: {token!r}")
 
 
+def _parse_finite_json_float(token: str) -> float:
+    val = float(token)
+    if not math.isfinite(val):
+        raise ManifestError(f"Non-finite or overflowed JSON float not allowed: {token!r}")
+    return val
+
+
 def _json_loads_strict(text: str) -> Any:
-    return json.loads(text, parse_constant=_reject_nonfinite_json_constant)
+    return json.loads(
+        text,
+        parse_constant=_reject_nonfinite_json_constant,
+        parse_float=_parse_finite_json_float,
+    )
 
 
 def _fsync_file(path: Path) -> None:
@@ -126,15 +171,24 @@ def _fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
+def _is_canonical_snapshot_layout(raw_abs: Path, manifest_abs: Path) -> bool:
+    """True only when the caller targets the canonical `<data_root>/raw` + `<data_root>/source_manifest.json` pair."""
+    return manifest_abs.name == "source_manifest.json" and raw_abs == (manifest_abs.parent / "raw")
+
+
 def resolve_active_snapshot(
     raw_dir: Path = DEFAULT_RAW_DIR,
     manifest_path: Path = DEFAULT_MANIFEST,
 ) -> ResolvedSnapshot:
     """Resolve the active immutable generation ONCE per invocation.
 
-    When `<manifest_dir>/snapshots/current` is present, readers resolve its symlink target once
-    so overlapping promotions cannot cause a mixed raw/manifest view. Clean clones or standalone
-    direct-path invocations without `snapshots/current` resolve directly to `(raw_dir, manifest_path)`.
+    Explicit-path contract:
+    - Canonical pair (`<data_root>/raw` + `<data_root>/source_manifest.json`): if `<data_root>/snapshots/current`
+      exists, resolves its symlink target ONCE to concrete immutable paths so overlapping promotions cannot
+      create a mixed raw/manifest view. Without `snapshots/current` (clean clone / legacy replay), resolves
+      directly to `(<data_root>/raw, <data_root>/source_manifest.json)`.
+    - Explicit custom paths (alternate `--manifest` filename OR non-sibling `--raw-dir`): NEVER silently falls
+      back to `<manifest_dir>/snapshots/current`; resolves directly to the exact caller-supplied paths.
     """
     raw_abs = Path(os.path.abspath(str(raw_dir)))
     manifest_abs = Path(os.path.abspath(str(manifest_path)))
@@ -142,31 +196,23 @@ def resolve_active_snapshot(
     snapshots_dir = data_root / SNAPSHOTS_DIR_NAME
     current_link = snapshots_dir / CURRENT_LINK_NAME
 
-    if current_link.is_symlink():
+    if _is_canonical_snapshot_layout(raw_abs, manifest_abs) and current_link.is_symlink():
         snapshots_resolved = snapshots_dir.resolve()
         try:
             gen_dir = current_link.resolve(strict=True)
         except OSError as exc:
             raise ManifestError(f"Active snapshot pointer {current_link} is broken: {exc}") from exc
         if not gen_dir.is_relative_to(snapshots_resolved) or not gen_dir.is_dir():
-            raise ManifestError(f"Active snapshot pointer {current_link} resolves outside {snapshots_resolved}: {gen_dir}")
-
-        if raw_abs == data_root / "raw":
-            return ResolvedSnapshot(
-                raw_dir=gen_dir / "raw",
-                manifest_path=gen_dir / "source_manifest.json",
-                provenance_path=gen_dir / "PROVENANCE.md",
-                generation_id=gen_dir.name,
-                snapshots_dir=snapshots_resolved,
+            raise ManifestError(
+                f"Active snapshot pointer {current_link} resolves outside {snapshots_resolved}: {gen_dir}"
             )
-        if manifest_abs.name == "source_manifest.json":
-            return ResolvedSnapshot(
-                raw_dir=raw_abs.resolve(),
-                manifest_path=gen_dir / "source_manifest.json",
-                provenance_path=gen_dir / "PROVENANCE.md",
-                generation_id=gen_dir.name,
-                snapshots_dir=snapshots_resolved,
-            )
+        return ResolvedSnapshot(
+            raw_dir=gen_dir / "raw",
+            manifest_path=gen_dir / "source_manifest.json",
+            provenance_path=gen_dir / "PROVENANCE.md",
+            generation_id=gen_dir.name,
+            snapshots_dir=snapshots_resolved,
+        )
 
     return ResolvedSnapshot(
         raw_dir=raw_abs.resolve(),
@@ -242,6 +288,13 @@ def _validate_http_date_fields(
         raise ManifestError(f"HTTP Date header missing timezone in {source_id}: {http_date!r}")
 
 
+def _validate_optional_finite_number(val: Any, field_name: str, context: str) -> None:
+    if val is None or val == "":
+        return
+    if not _is_finite_number(val):
+        raise ManifestError(f"{context}: non-finite or invalid monetary field {field_name!r}: {val!r}")
+
+
 def _validate_nih_row(
     row: Any,
     *,
@@ -257,7 +310,8 @@ def _validate_nih_row(
     if appl_id in seen_appl_ids:
         raise ManifestError(f"NIH RePORTER duplicate appl_id={appl_id} across/within partitions for {slug}")
 
-    fy_val = _parse_strict_int(row.get("fiscal_year"), "fiscal_year", f"NIH RePORTER ({slug} appl_id={appl_id})")
+    ctx = f"NIH RePORTER ({slug} appl_id={appl_id})"
+    fy_val = _parse_strict_int(row.get("fiscal_year"), "fiscal_year", ctx)
 
     if expected_fy is not None and fy_val != expected_fy:
         raise ManifestError(
@@ -267,6 +321,16 @@ def _validate_nih_row(
         raise ManifestError(
             f"NIH RePORTER out-of-window fiscal_year={fy_val} for {slug} appl_id={appl_id} (expected {FISCAL_YEARS})"
         )
+
+    for fld in ("award_amount", "direct_cost_amt", "indirect_cost_amt"):
+        _validate_optional_finite_number(row.get(fld), fld, ctx)
+
+    fundings = row.get("agency_ic_fundings")
+    if isinstance(fundings, list):
+        for idx, item in enumerate(fundings):
+            if isinstance(item, dict):
+                for fld in ("total_cost", "direct_cost_ic", "indirect_cost_ic"):
+                    _validate_optional_finite_number(item.get(fld), f"agency_ic_fundings[{idx}].{fld}", ctx)
 
     seen_appl_ids.add(appl_id)
     return appl_id
@@ -347,6 +411,11 @@ def _validate_usaspending_row(row: Any, *, inst: InstitutionSpec) -> tuple[str, 
             f"USASpending out-of-scope Award Type in {inst.slug} ({key}): {award_type!r} "
             f"(allowed: {sorted(USASPENDING_ALLOWED_AWARD_TYPES)})"
         )
+    if not str(row.get("Award ID") or "").strip():
+        raise ManifestError(f"USASpending row missing non-empty Award ID for {inst.slug} ({key})")
+    ctx = f"USASpending ({inst.slug} {key})"
+    for fld in ("Award Amount", "Total Outlays"):
+        _validate_optional_finite_number(row.get(fld), fld, ctx)
     return key, award_type
 
 
@@ -976,7 +1045,10 @@ def _seed_legacy_generation_if_needed(
     if not (raw_dir.exists() and manifest_path.exists()):
         return None
     # Verify legacy snapshot first; only seed if it is valid
-    verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path, _already_resolved=True)
+    try:
+        verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path, _already_resolved=True)
+    except ManifestError:
+        return None
     seed_stage = Path(tempfile.mkdtemp(prefix=".stage_seed_", dir=snapshots_dir))
     try:
         seed_raw = seed_stage / "raw"
@@ -1013,28 +1085,29 @@ def _seed_legacy_generation_if_needed(
         raise
 
 
-def _publish_generation_atomically(
+def _publish_canonical_generation_locked(
     *,
     stage_raw: Path,
     stage_manifest: Path,
     stage_prov: Path,
-    raw_dir: Path,
-    manifest_path: Path,
-    prov_path: Path,
+    raw_abs: Path,
+    manifest_abs: Path,
+    prov_abs: Path,
     write_manifest: bool,
     on_promote_step: Callable[[str], None] | None = None,
 ) -> Path:
-    """Publish a verified complete generation through ONE atomic symlink switch while retaining the prior generation."""
-    raw_abs = Path(os.path.abspath(str(raw_dir)))
-    manifest_abs = Path(os.path.abspath(str(manifest_path)))
-    prov_abs = Path(os.path.abspath(str(prov_path)))
+    """Publish a verified complete generation through ONE atomic symlink switch under the writer lock.
+
+    Committed generations are NEVER pruned during refresh so active readers pinned to earlier
+    generations always complete safely over their full lifetime.
+    """
     data_root = manifest_abs.parent
     snapshots_dir = data_root / SNAPSHOTS_DIR_NAME
     current_link = snapshots_dir / CURRENT_LINK_NAME
     snapshots_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Preserve any pre-existing legacy snapshot under snapshots/ BEFORE staging the new generation
-    prev_gen_dir = _seed_legacy_generation_if_needed(
+    _seed_legacy_generation_if_needed(
         raw_dir=raw_abs,
         manifest_path=manifest_abs,
         prov_path=prov_abs,
@@ -1065,7 +1138,7 @@ def _publish_generation_atomically(
         _fsync_dir(cand_stage)
 
         man_sha = sha256_file(cand_manifest)[:12]
-        gen_id = f"gen_{time.time_ns()}_{man_sha}"
+        gen_id = f"gen_{time.time_ns()}_{os.getpid()}_{man_sha}"
         cand_gen_dir = snapshots_dir / gen_id
         os.replace(cand_stage, cand_gen_dir)
         _fsync_dir(snapshots_dir)
@@ -1081,45 +1154,135 @@ def _publish_generation_atomically(
     except BaseException:
         if cand_stage.exists():
             shutil.rmtree(cand_stage, ignore_errors=True)
-        # Clean up unactivated candidate directory if the switch never committed it
+        # Clean up ONLY our own unactivated candidate directory if the switch never committed it
         if cand_gen_dir is not None and cand_gen_dir.exists():
             active_now = current_link.resolve() if current_link.is_symlink() else None
             if active_now != cand_gen_dir.resolve():
                 shutil.rmtree(cand_gen_dir, ignore_errors=True)
         raise
 
-    # 4. Post-activation mirror updates (non-authoritative git-tracked files & convenience raw symlink)
+    # 4. Post-activation mirror updates (still serialized under _snapshot_writer_lock!)
     if write_manifest:
         _atomic_copy_file(cand_gen_dir / "source_manifest.json", manifest_abs)
         _atomic_copy_file(cand_gen_dir / "PROVENANCE.md", prov_abs)
 
-    if raw_abs == data_root / "raw":
-        desired_rel = f"{SNAPSHOTS_DIR_NAME}/{CURRENT_LINK_NAME}/raw"
-        if raw_abs.is_symlink() or not raw_abs.exists():
+    desired_rel = f"{SNAPSHOTS_DIR_NAME}/{CURRENT_LINK_NAME}/raw"
+    if raw_abs.is_symlink():
+        if os.readlink(raw_abs) != desired_rel:
             _atomic_symlink_replace(desired_rel, raw_abs)
-        elif raw_abs.is_dir():
-            # Legacy raw directory has already been preserved in prev_gen_dir (seed); swap to symlink safely
-            retired = snapshots_dir / f".retired_legacy_raw_{os.getpid()}_{time.time_ns()}"
-            os.replace(raw_abs, retired)
-            _atomic_symlink_replace(desired_rel, raw_abs)
-            shutil.rmtree(retired, ignore_errors=True)
-
-    # 5. Retain active generation + immediately previous verified generation; prune only older inactive generations
-    keep_names = {cand_gen_dir.name}
-    if prev_gen_dir is not None:
-        keep_names.add(prev_gen_dir.name)
-    older_gens = sorted(
-        [
-            p
-            for p in snapshots_dir.iterdir()
-            if p.is_dir() and not p.is_symlink() and p.name.startswith("gen_") and p.name not in keep_names
-        ],
-        key=lambda p: p.name,
-    )
-    for stale in older_gens:
-        shutil.rmtree(stale, ignore_errors=True)
+    elif not raw_abs.exists():
+        _atomic_symlink_replace(desired_rel, raw_abs)
+    elif raw_abs.is_dir():
+        retired = snapshots_dir / f".retired_legacy_raw_{os.getpid()}_{time.time_ns()}"
+        os.replace(raw_abs, retired)
+        _atomic_symlink_replace(desired_rel, raw_abs)
+        shutil.rmtree(retired, ignore_errors=True)
 
     return cand_gen_dir
+
+
+def _publish_explicit_paths_locked(
+    *,
+    stage_raw: Path,
+    stage_manifest: Path,
+    stage_prov: Path,
+    raw_abs: Path,
+    manifest_abs: Path,
+    prov_abs: Path,
+    write_manifest: bool,
+    on_promote_step: Callable[[str], None] | None = None,
+) -> Path:
+    """Install a verified snapshot into explicit custom `--raw-dir` and `--manifest` paths under the writer lock."""
+    raw_abs.parent.mkdir(parents=True, exist_ok=True)
+    manifest_abs.parent.mkdir(parents=True, exist_ok=True)
+
+    custom_store = raw_abs.parent / f".snapshots_{raw_abs.name}"
+    custom_store.mkdir(parents=True, exist_ok=True)
+    cand_stage = Path(tempfile.mkdtemp(prefix=".stage_custom_", dir=custom_store))
+    cand_gen_dir: Path | None = None
+    try:
+        cand_raw = cand_stage / "raw"
+        cand_raw.mkdir(parents=True, exist_ok=True)
+        for src_file in sorted(stage_raw.iterdir()):
+            if src_file.is_file():
+                dst = cand_raw / src_file.name
+                shutil.copy2(src_file, dst)
+                _fsync_file(dst)
+        cand_manifest = cand_stage / "source_manifest.json"
+        shutil.copy2(stage_manifest, cand_manifest)
+        _fsync_file(cand_manifest)
+        verify_raw_sources(raw_dir=cand_raw, manifest_path=cand_manifest, _already_resolved=True)
+        _fsync_dir(cand_raw)
+        _fsync_dir(cand_stage)
+
+        man_sha = sha256_file(cand_manifest)[:12]
+        gen_id = f"gen_{time.time_ns()}_{os.getpid()}_{man_sha}"
+        cand_gen_dir = custom_store / gen_id
+        os.replace(cand_stage, cand_gen_dir)
+        _fsync_dir(custom_store)
+
+        if on_promote_step:
+            on_promote_step("before_activation_switch")
+
+        # Atomically point the requested explicit raw_abs at the verified immutable raw directory
+        rel_target = os.path.relpath(cand_gen_dir / "raw", raw_abs.parent)
+        if raw_abs.is_symlink() or not raw_abs.exists():
+            _atomic_symlink_replace(rel_target, raw_abs)
+        elif raw_abs.is_dir():
+            retired = custom_store / f".retired_raw_{os.getpid()}_{time.time_ns()}"
+            os.replace(raw_abs, retired)
+            try:
+                _atomic_symlink_replace(rel_target, raw_abs)
+            except BaseException:
+                if retired.exists() and not raw_abs.exists():
+                    os.replace(retired, raw_abs)
+                raise
+            shutil.rmtree(retired, ignore_errors=True)
+
+        if write_manifest:
+            _atomic_copy_file(cand_gen_dir / "source_manifest.json", manifest_abs)
+            _atomic_copy_file(stage_prov, prov_abs)
+
+        if on_promote_step:
+            on_promote_step("after_activation_switch")
+    except BaseException:
+        if cand_stage.exists():
+            shutil.rmtree(cand_stage, ignore_errors=True)
+        if cand_gen_dir is not None and cand_gen_dir.exists():
+            if not (raw_abs.is_symlink() and raw_abs.resolve() == (cand_gen_dir / "raw").resolve()):
+                shutil.rmtree(cand_gen_dir, ignore_errors=True)
+        raise
+
+    verify_raw_sources(raw_dir=raw_abs, manifest_path=manifest_abs, _already_resolved=True)
+    return cand_gen_dir
+
+
+def prune_inactive_snapshots(
+    snapshots_dir: Path,
+    keep_previous: int = 1,
+) -> list[str]:
+    """Explicit offline maintenance helper to prune old inactive generations when no readers are active."""
+    snapshots_dir = snapshots_dir.resolve()
+    current_link = snapshots_dir / CURRENT_LINK_NAME
+    if not snapshots_dir.exists() or not current_link.is_symlink():
+        return []
+    with _snapshot_writer_lock(snapshots_dir / ".hydrate.lock"):
+        active_name = current_link.resolve(strict=True).name
+        gens = sorted(
+            [
+                p
+                for p in snapshots_dir.iterdir()
+                if p.is_dir() and not p.is_symlink() and p.name.startswith("gen_")
+            ],
+            key=lambda p: p.name,
+        )
+        inactive = [p for p in gens if p.name != active_name]
+        to_remove = inactive[:-keep_previous] if keep_previous > 0 else inactive
+        removed: list[str] = []
+        for stale in to_remove:
+            shutil.rmtree(stale, ignore_errors=True)
+            removed.append(stale.name)
+        return removed
 
 
 def hydrate_all(
@@ -1129,15 +1292,25 @@ def hydrate_all(
     post_fn=_post_json,
     on_promote_step: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Hydrate all 12 extracts into staging, verify against active pin (default) or new manifest (--write-manifest), and activate atomically."""
+    """Hydrate all 12 extracts into staging, serialize under writer lock, verify against active pin (default) or new manifest (--write-manifest), and activate atomically."""
     raw_abs = Path(os.path.abspath(str(raw_dir)))
     manifest_abs = Path(os.path.abspath(str(manifest_path)))
-    prov_abs = manifest_abs.parent / "PROVENANCE.md"
+    is_canonical = _is_canonical_snapshot_layout(raw_abs, manifest_abs)
+    prov_abs = (
+        manifest_abs.parent / "PROVENANCE.md"
+        if manifest_abs.name == "source_manifest.json"
+        else manifest_abs.with_suffix(".provenance.md")
+    )
+    lock_file = (
+        manifest_abs.parent / SNAPSHOTS_DIR_NAME / ".hydrate.lock"
+        if is_canonical
+        else manifest_abs.parent / f".{manifest_abs.name}.hydrate.lock"
+    )
 
-    active_snap = resolve_active_snapshot(raw_dir=raw_abs, manifest_path=manifest_abs)
-    if not write_manifest and not active_snap.manifest_path.exists():
+    pre_snap = resolve_active_snapshot(raw_dir=raw_abs, manifest_path=manifest_abs)
+    if not write_manifest and not pre_snap.manifest_path.exists():
         raise ManifestError(
-            f"Pinned manifest not found at {active_snap.manifest_path}. "
+            f"Pinned manifest not found at {pre_snap.manifest_path}. "
             "Default hydrate verifies live extracts against an existing pin; pass --write-manifest to create or re-pin a new snapshot."
         )
 
@@ -1221,49 +1394,97 @@ def hydrate_all(
         # Fail-closed verification on the complete staged candidate generation first
         verify_raw_sources(raw_dir=stage_raw, manifest_path=stage_manifest, _already_resolved=True)
 
-        if not write_manifest:
-            # Default mode: candidate extracts MUST match the existing active pin before installing anything
-            try:
-                installed_manifest = verify_raw_sources(
-                    raw_dir=stage_raw,
-                    manifest_path=active_snap.manifest_path,
-                    _already_resolved=True,
-                )
-            except ManifestError as exc:
-                raise ManifestError(
-                    f"Live API snapshot differs from pinned manifest at {active_snap.manifest_path} ({exc}). "
-                    "Active snapshot left untouched; re-run with --write-manifest to explicitly re-pin a new snapshot."
-                ) from exc
-            # Preserve the pinned manifest & provenance in the activated generation
-            shutil.copy2(active_snap.manifest_path, stage_manifest)
-            if active_snap.provenance_path.exists():
-                shutil.copy2(active_snap.provenance_path, stage_prov)
-            else:
-                write_provenance_markdown(installed_manifest, stage_prov)
-            _publish_generation_atomically(
-                stage_raw=stage_raw,
-                stage_manifest=stage_manifest,
-                stage_prov=stage_prov,
-                raw_dir=raw_abs,
-                manifest_path=manifest_abs,
-                prov_path=prov_abs,
-                write_manifest=False,
-                on_promote_step=on_promote_step,
-            )
-            return installed_manifest
+        if on_promote_step:
+            on_promote_step("before_writer_lock")
 
-        # Explicit re-pin mode: atomically publish complete generation via one single generation switch
-        _publish_generation_atomically(
-            stage_raw=stage_raw,
-            stage_manifest=stage_manifest,
-            stage_prov=stage_prov,
-            raw_dir=raw_abs,
-            manifest_path=manifest_abs,
-            prov_path=prov_abs,
-            write_manifest=True,
-            on_promote_step=on_promote_step,
-        )
-        return candidate_manifest
+        # Serialize active-pin validation, activation, and mirror updates under writer lock
+        with _snapshot_writer_lock(lock_file):
+            if not write_manifest:
+                # Re-resolve the active pin UNDER the writer lock so a stale default refresh can NEVER undo a newer re-pin!
+                current_snap = resolve_active_snapshot(raw_dir=raw_abs, manifest_path=manifest_abs)
+                if not current_snap.manifest_path.exists():
+                    raise ManifestError(f"Pinned manifest not found at {current_snap.manifest_path}")
+                try:
+                    installed_manifest = verify_raw_sources(
+                        raw_dir=stage_raw,
+                        manifest_path=current_snap.manifest_path,
+                        _already_resolved=True,
+                    )
+                except ManifestError as exc:
+                    raise ManifestError(
+                        f"Live API snapshot differs from active pinned manifest at {current_snap.manifest_path} ({exc}). "
+                        "Active snapshot left untouched; re-run with --write-manifest to explicitly re-pin a new snapshot."
+                    ) from exc
+
+                # If the verified snapshot is already installed and passes verification, treat matching default refresh as a safe no-op!
+                if current_snap.raw_dir.exists():
+                    try:
+                        verify_raw_sources(
+                            raw_dir=current_snap.raw_dir,
+                            manifest_path=current_snap.manifest_path,
+                            _already_resolved=True,
+                        )
+                        if is_canonical and current_snap.generation_id is not None and not raw_abs.exists():
+                            _atomic_symlink_replace(f"{SNAPSHOTS_DIR_NAME}/{CURRENT_LINK_NAME}/raw", raw_abs)
+                        return installed_manifest
+                    except ManifestError:
+                        # Installed raw files are missing or corrupted; fall through to restore verified files matching pin
+                        pass
+
+                # Restore missing/damaged raw files matching the verified pin
+                shutil.copy2(current_snap.manifest_path, stage_manifest)
+                if current_snap.provenance_path.exists():
+                    shutil.copy2(current_snap.provenance_path, stage_prov)
+                else:
+                    write_provenance_markdown(installed_manifest, stage_prov)
+                if is_canonical:
+                    _publish_canonical_generation_locked(
+                        stage_raw=stage_raw,
+                        stage_manifest=stage_manifest,
+                        stage_prov=stage_prov,
+                        raw_abs=raw_abs,
+                        manifest_abs=manifest_abs,
+                        prov_abs=prov_abs,
+                        write_manifest=False,
+                        on_promote_step=on_promote_step,
+                    )
+                else:
+                    _publish_explicit_paths_locked(
+                        stage_raw=stage_raw,
+                        stage_manifest=stage_manifest,
+                        stage_prov=stage_prov,
+                        raw_abs=raw_abs,
+                        manifest_abs=manifest_abs,
+                        prov_abs=prov_abs,
+                        write_manifest=False,
+                        on_promote_step=on_promote_step,
+                    )
+                return installed_manifest
+
+            # Explicit re-pin mode (--write-manifest): activate atomically under writer lock
+            if is_canonical:
+                _publish_canonical_generation_locked(
+                    stage_raw=stage_raw,
+                    stage_manifest=stage_manifest,
+                    stage_prov=stage_prov,
+                    raw_abs=raw_abs,
+                    manifest_abs=manifest_abs,
+                    prov_abs=prov_abs,
+                    write_manifest=True,
+                    on_promote_step=on_promote_step,
+                )
+            else:
+                _publish_explicit_paths_locked(
+                    stage_raw=stage_raw,
+                    stage_manifest=stage_manifest,
+                    stage_prov=stage_prov,
+                    raw_abs=raw_abs,
+                    manifest_abs=manifest_abs,
+                    prov_abs=prov_abs,
+                    write_manifest=True,
+                    on_promote_step=on_promote_step,
+                )
+            return candidate_manifest
 
 
 def verify_raw_sources(

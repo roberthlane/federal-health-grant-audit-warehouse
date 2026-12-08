@@ -30,7 +30,9 @@ from federal_grant_audit.hydrate import (
     fetch_nih_institution,
     fetch_usaspending_institution,
     hydrate_all,
+    prune_inactive_snapshots,
     resolve_active_snapshot,
+    sha256_file,
     validate_manifest_structure,
     verify_raw_sources,
 )
@@ -45,7 +47,9 @@ from federal_grant_audit.sources import (
 )
 from federal_grant_audit.warehouse import (
     build_warehouse,
+    classify_reporter_instrument_scope,
     classify_reporter_project_year_agency,
+    extract_reporter_funding_codes,
     run_warehouse_tests,
 )
 
@@ -509,7 +513,7 @@ def test_atomic_activation_boundary_failure_sigkill_concurrent_reader_and_repin(
         mutate_first_nih_title="CHANGED GEN 2 TITLE",
         override_first_nih_amount=777000.0,
     )
-    with pytest.raises(ManifestError, match="Live API snapshot differs from pinned manifest"):
+    with pytest.raises(ManifestError, match="Live API snapshot differs from active pinned manifest"):
         hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=False, post_fn=post_gen2)
     assert _run_fresh_verify_subprocess(raw_dir, manifest_path).returncode == 0
     assert verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path)["sources"][0]["sha256"] == gen1_first_sha
@@ -1037,3 +1041,652 @@ def test_empirical_bayes_edge_cases_and_mus_invariants(tmp_path: Path) -> None:
         assert mus1["score_band_counts"] == {"ge_25_flagged": 568, "pts_1_to_24_low_score": 2340, "pts_0_no_points": 2049}
     finally:
         conn.close()
+
+
+def test_concurrent_two_writers_serialized_without_deleting_candidates(tmp_path: Path) -> None:
+    """P0 regression: two overlapping re-pin writers cannot delete each other's candidates or leave dangling current."""
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    prov_path = data_dir / "PROVENANCE.md"
+    snapshots_dir = data_dir / SNAPSHOTS_DIR_NAME
+
+    # Seed Gen 0
+    hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(override_first_nih_amount=500000.0),
+    )
+
+    # Interleaving 1: Writer A pauses after staging its verified candidate (before_writer_lock);
+    # Writer B runs a complete re-pin; Writer A resumes and switches current cleanly.
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="WRITER A", override_first_nih_amount=610000.0)
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="WRITER B", override_first_nih_amount=720000.0)
+
+    a_staged = threading.Event()
+    release_a = threading.Event()
+    writer_a_result: dict[str, object] = {}
+
+    def run_writer_a() -> None:
+        try:
+            def hook(step: str) -> None:
+                if step == "before_writer_lock":
+                    a_staged.set()
+                    assert release_a.wait(timeout=15.0)
+
+            writer_a_result["manifest"] = hydrate_all(
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                write_manifest=True,
+                post_fn=post_a,
+                on_promote_step=hook,
+            )
+        except BaseException as exc:  # pragma: no cover
+            writer_a_result["error"] = exc
+
+    ta = threading.Thread(target=run_writer_a)
+    ta.start()
+    assert a_staged.wait(timeout=10.0)
+
+    # Writer B finishes a full re-pin while Writer A is paused after staging
+    man_b = hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_b)
+    gen_b_id = resolve_active_snapshot(raw_dir, manifest_path).generation_id
+    assert gen_b_id is not None
+    assert _run_fresh_verify_subprocess(raw_dir, manifest_path).returncode == 0
+
+    # Resume Writer A: must NOT target a deleted directory; current & mirrors must stay consistent
+    release_a.set()
+    ta.join(timeout=15.0)
+    assert not ta.is_alive()
+    assert "error" not in writer_a_result, f"Writer A failed: {writer_a_result.get('error')}"
+    man_a = writer_a_result["manifest"]
+    assert isinstance(man_a, dict)
+    sha_a = man_a["sources"][0]["sha256"]
+    assert sha_a != man_b["sources"][0]["sha256"]
+
+    snap_after_a = resolve_active_snapshot(raw_dir, manifest_path)
+    assert snap_after_a.generation_id != gen_b_id
+    assert (snapshots_dir / gen_b_id).is_dir()
+    assert (snapshots_dir / snap_after_a.generation_id).is_dir()
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["sources"][0]["sha256"] == sha_a
+    assert sha_a[:16] in prov_path.read_text(encoding="utf-8")
+    res_fresh_a = _run_fresh_verify_subprocess(raw_dir, manifest_path)
+    assert res_fresh_a.returncode == 0, res_fresh_a.stderr
+
+    # Interleaving 2: Writer C holds the writer lock at before_activation_switch while Writer D waits for lock
+    post_c = _make_mock_api_post_fn(mutate_first_nih_title="WRITER C", override_first_nih_amount=830000.0)
+    post_d = _make_mock_api_post_fn(mutate_first_nih_title="WRITER D", override_first_nih_amount=940000.0)
+
+    c_holding_lock = threading.Event()
+    release_c = threading.Event()
+    d_waiting_for_lock = threading.Event()
+    d_entered_critical = threading.Event()
+    order: list[str] = []
+    outcomes: dict[str, object] = {}
+
+    def run_writer_c() -> None:
+        try:
+            def hook(step: str) -> None:
+                if step == "before_activation_switch":
+                    order.append("c_before_switch")
+                    c_holding_lock.set()
+                    assert release_c.wait(timeout=15.0)
+                elif step == "after_activation_switch":
+                    order.append("c_after_switch")
+
+            outcomes["c"] = hydrate_all(
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                write_manifest=True,
+                post_fn=post_c,
+                on_promote_step=hook,
+            )
+        except BaseException as exc:  # pragma: no cover
+            outcomes["c_err"] = exc
+
+    def run_writer_d() -> None:
+        try:
+            def hook(step: str) -> None:
+                if step == "before_writer_lock":
+                    d_waiting_for_lock.set()
+                elif step == "before_activation_switch":
+                    order.append("d_before_switch")
+                    d_entered_critical.set()
+
+            outcomes["d"] = hydrate_all(
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                write_manifest=True,
+                post_fn=post_d,
+                on_promote_step=hook,
+            )
+        except BaseException as exc:  # pragma: no cover
+            outcomes["d_err"] = exc
+
+    tc = threading.Thread(target=run_writer_c)
+    td = threading.Thread(target=run_writer_d)
+    tc.start()
+    assert c_holding_lock.wait(timeout=10.0)
+    td.start()
+    assert d_waiting_for_lock.wait(timeout=10.0)
+    # Writer D MUST remain blocked on the writer lock while Writer C holds it
+    assert not d_entered_critical.wait(timeout=0.35), "Writer D entered critical section while Writer C held lock!"
+
+    release_c.set()
+    tc.join(timeout=15.0)
+    td.join(timeout=15.0)
+    assert "c_err" not in outcomes, f"Writer C failed: {outcomes.get('c_err')}"
+    assert "d_err" not in outcomes, f"Writer D failed: {outcomes.get('d_err')}"
+    assert order == ["c_before_switch", "c_after_switch", "d_before_switch"]
+
+    sha_d = outcomes["d"]["sources"][0]["sha256"]
+    assert verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path)["sources"][0]["sha256"] == sha_d
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["sources"][0]["sha256"] == sha_d
+    assert sha_d[:16] in prov_path.read_text(encoding="utf-8")
+    res_fresh_d = _run_fresh_verify_subprocess(raw_dir, manifest_path)
+    assert res_fresh_d.returncode == 0, res_fresh_d.stderr
+
+
+def test_reader_lifetime_preserved_across_multiple_activations_and_offline_prune(tmp_path: Path) -> None:
+    """P0 regression: paused readers on Gen A survive Gen B -> Gen C activations and complete cleanly."""
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    snapshots_dir = data_dir / SNAPSHOTS_DIR_NAME
+
+    # Activate Gen A ($500k per FY -> 6 insts * 4 FYs * $500k = $12,000,000.00)
+    man_a = hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(mutate_first_nih_title="GEN A", override_first_nih_amount=500000.0),
+    )
+    gen_a_id = resolve_active_snapshot(raw_dir, manifest_path).generation_id
+    sha_a = man_a["sources"][0]["sha256"]
+    assert gen_a_id is not None
+
+    verify_resolved = threading.Event()
+    build_resolved = threading.Event()
+    release_readers = threading.Event()
+    reader_outcomes: dict[str, object] = {}
+
+    def paused_verify_reader() -> None:
+        try:
+            def hook(snap) -> None:
+                reader_outcomes["verify_gen"] = snap.generation_id
+                verify_resolved.set()
+                assert release_readers.wait(timeout=15.0)
+
+            res = verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path, on_resolved_snapshot=hook)
+            reader_outcomes["verify_sha"] = res["sources"][0]["sha256"]
+        except BaseException as exc:  # pragma: no cover
+            reader_outcomes["verify_err"] = exc
+
+    def paused_warehouse_reader() -> None:
+        try:
+            def hook(snap) -> None:
+                reader_outcomes["build_gen"] = snap.generation_id
+                build_resolved.set()
+                assert release_readers.wait(timeout=15.0)
+
+            conn, m_seen = build_warehouse(
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                db_path=tmp_path / "paused_gen_a.duckdb",
+                on_resolved_snapshot=hook,
+            )
+            try:
+                nih_total = conn.execute(
+                    "SELECT ROUND(SUM(nih_fy22_25_award_amount), 2) FROM mart_grant_reconciliation"
+                ).fetchone()[0]
+                reader_outcomes["build_sha"] = m_seen["sources"][0]["sha256"]
+                reader_outcomes["build_nih_total"] = nih_total
+            finally:
+                conn.close()
+        except BaseException as exc:  # pragma: no cover
+            reader_outcomes["build_err"] = exc
+
+    tv = threading.Thread(target=paused_verify_reader)
+    tb = threading.Thread(target=paused_warehouse_reader)
+    tv.start()
+    tb.start()
+    assert verify_resolved.wait(timeout=10.0)
+    assert build_resolved.wait(timeout=10.0)
+
+    # While BOTH readers are paused on Gen A, activate Gen B AND then Gen C!
+    hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(mutate_first_nih_title="GEN B", override_first_nih_amount=650000.0),
+    )
+    gen_b_id = resolve_active_snapshot(raw_dir, manifest_path).generation_id
+    man_c = hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(mutate_first_nih_title="GEN C", override_first_nih_amount=750000.0),
+    )
+    gen_c_id = resolve_active_snapshot(raw_dir, manifest_path).generation_id
+    assert len({gen_a_id, gen_b_id, gen_c_id}) == 3
+    assert (snapshots_dir / gen_a_id).is_dir()
+    assert (snapshots_dir / gen_b_id).is_dir()
+    assert (snapshots_dir / gen_c_id).is_dir()
+
+    # Release paused readers -> BOTH must complete cleanly against Gen A (no Manifest not found!)
+    release_readers.set()
+    tv.join(timeout=15.0)
+    tb.join(timeout=15.0)
+    assert "verify_err" not in reader_outcomes, f"Verify reader failed: {reader_outcomes.get('verify_err')}"
+    assert "build_err" not in reader_outcomes, f"Warehouse reader failed: {reader_outcomes.get('build_err')}"
+    assert reader_outcomes["verify_gen"] == gen_a_id
+    assert reader_outcomes["verify_sha"] == sha_a
+    assert reader_outcomes["build_gen"] == gen_a_id
+    assert reader_outcomes["build_sha"] == sha_a
+    assert reader_outcomes["build_nih_total"] == 12000000.0
+
+    # Fresh subprocess reads Gen C cleanly
+    res_c = _run_fresh_verify_subprocess(raw_dir, manifest_path)
+    assert res_c.returncode == 0, res_c.stderr
+    assert verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path)["sources"][0]["sha256"] == man_c["sources"][0]["sha256"]
+
+    # Explicit offline pruning removes Gen A while preserving Gen B (previous) and Gen C (active)
+    pruned = prune_inactive_snapshots(snapshots_dir, keep_previous=1)
+    assert pruned == [gen_a_id]
+    assert not (snapshots_dir / gen_a_id).exists()
+    assert (snapshots_dir / gen_b_id).is_dir()
+    assert (snapshots_dir / gen_c_id).is_dir()
+    assert _run_fresh_verify_subprocess(raw_dir, manifest_path).returncode == 0
+
+
+def test_stale_default_refresh_cannot_undo_repin_and_restores_missing_raw(tmp_path: Path) -> None:
+    """P1-1 regression: stale default refresh fails closed after concurrent re-pin; matching refresh is no-op or restores missing raw."""
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    prov_path = data_dir / "PROVENANCE.md"
+    snapshots_dir = data_dir / SNAPSHOTS_DIR_NAME
+
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="PIN A", override_first_nih_amount=500000.0)
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="PIN B", override_first_nih_amount=777000.0)
+
+    # 1. Install Pin A, start default refresh capturing exact Pin A, pause before writer lock
+    hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_a)
+
+    stale_staged = threading.Event()
+    release_stale = threading.Event()
+    stale_outcome: dict[str, object] = {}
+
+    def run_stale_default() -> None:
+        try:
+            def hook(step: str) -> None:
+                if step == "before_writer_lock":
+                    stale_staged.set()
+                    assert release_stale.wait(timeout=15.0)
+
+            stale_outcome["manifest"] = hydrate_all(
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                write_manifest=False,
+                post_fn=post_a,
+                on_promote_step=hook,
+            )
+        except BaseException as exc:
+            stale_outcome["error"] = exc
+
+    ts = threading.Thread(target=run_stale_default)
+    ts.start()
+    assert stale_staged.wait(timeout=10.0)
+
+    # Explicit re-pin installs Pin B while stale default refresh is waiting
+    man_b = hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_b)
+    gen_b_id = resolve_active_snapshot(raw_dir, manifest_path).generation_id
+    sha_b = man_b["sources"][0]["sha256"]
+
+    # Resume stale default refresh: MUST fail closed and leave Pin B + mirrors completely intact!
+    release_stale.set()
+    ts.join(timeout=15.0)
+    assert isinstance(stale_outcome.get("error"), ManifestError)
+    assert "active pinned manifest" in str(stale_outcome["error"])
+    assert resolve_active_snapshot(raw_dir, manifest_path).generation_id == gen_b_id
+    assert verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path)["sources"][0]["sha256"] == sha_b
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["sources"][0]["sha256"] == sha_b
+    assert sha_b[:16] in prov_path.read_text(encoding="utf-8")
+    assert _run_fresh_verify_subprocess(raw_dir, manifest_path).returncode == 0
+
+    # 2. Matching default refresh against already-installed Pin B is a safe no-op (no new generation created)
+    gens_before = sorted(p.name for p in snapshots_dir.iterdir() if p.name.startswith("gen_"))
+    noop_res = hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=False, post_fn=post_b)
+    gens_after = sorted(p.name for p in snapshots_dir.iterdir() if p.name.startswith("gen_"))
+    assert noop_res["sources"][0]["sha256"] == sha_b
+    assert resolve_active_snapshot(raw_dir, manifest_path).generation_id == gen_b_id
+    assert gens_after == gens_before
+
+    # 3a. Clean-clone restoration: manifest present, raw/ missing -> default refresh restores raw matching pin
+    clone_dir = tmp_path / "clean_clone"
+    clone_dir.mkdir()
+    shutil.copy2(manifest_path, clone_dir / "source_manifest.json")
+    shutil.copy2(prov_path, clone_dir / "PROVENANCE.md")
+    manifest_bytes_before = (clone_dir / "source_manifest.json").read_bytes()
+    assert not (clone_dir / "raw").exists()
+
+    restored = hydrate_all(
+        raw_dir=clone_dir / "raw",
+        manifest_path=clone_dir / "source_manifest.json",
+        write_manifest=False,
+        post_fn=post_b,
+    )
+    assert restored["sources"][0]["sha256"] == sha_b
+    assert (clone_dir / "source_manifest.json").read_bytes() == manifest_bytes_before
+    assert len(list((clone_dir / "raw").glob("*.jsonl"))) == 12
+    assert _run_fresh_verify_subprocess(clone_dir / "raw", clone_dir / "source_manifest.json").returncode == 0
+
+    # 3b. Partial damage restoration in a legacy directory: delete one raw file -> default refresh restores it
+    legacy_dir = tmp_path / "legacy_damaged"
+    shutil.copytree(resolve_active_snapshot(raw_dir, manifest_path).raw_dir, legacy_dir / "raw")
+    shutil.copy2(manifest_path, legacy_dir / "source_manifest.json")
+    shutil.copy2(prov_path, legacy_dir / "PROVENANCE.md")
+    (legacy_dir / "raw" / "nih_reporter_umich_fy22_25.jsonl").unlink()
+    assert _run_fresh_verify_subprocess(legacy_dir / "raw", legacy_dir / "source_manifest.json").returncode != 0
+
+    hydrate_all(
+        raw_dir=legacy_dir / "raw",
+        manifest_path=legacy_dir / "source_manifest.json",
+        write_manifest=False,
+        post_fn=post_b,
+    )
+    assert _run_fresh_verify_subprocess(legacy_dir / "raw", legacy_dir / "source_manifest.json").returncode == 0
+
+
+def test_explicit_cli_paths_no_silent_fallback_and_custom_repin_verify(tmp_path: Path) -> None:
+    """P1-2 regression: explicit CLI paths never silently fall back to snapshots/current and custom re-pin verifies cleanly."""
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+
+    # Activate canonical snapshot under data/snapshots/current
+    man_canon = hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(override_first_nih_amount=500000.0),
+    )
+    canon_gen_id = resolve_active_snapshot(raw_dir, manifest_path).generation_id
+    assert canon_gen_id is not None
+
+    # 1. Missing alternate --manifest MUST fail closed via CLI (NO silent fallback to data/snapshots/current!)
+    missing_alt = data_dir / "nonexistent_alt_manifest.json"
+    res_missing = _run_fresh_verify_subprocess(raw_dir, missing_alt)
+    assert res_missing.returncode != 0
+    assert "Manifest not found" in (res_missing.stderr + res_missing.stdout)
+
+    # 2. Missing custom --raw-dir paired with canonical manifest path MUST also fail closed (no fallback)
+    missing_raw = tmp_path / "missing_custom_raw"
+    res_missing_raw = _run_fresh_verify_subprocess(missing_raw, manifest_path)
+    assert res_missing_raw.returncode != 0
+    assert "Missing pinned raw file" in (res_missing_raw.stderr + res_missing_raw.stdout)
+
+    # 3. Custom --raw-dir + custom --manifest re-pin MUST install all 12 files at custom_raw and verify in a fresh CLI process!
+    custom_raw = tmp_path / "custom_extracts"
+    custom_manifest = tmp_path / "alt_meta" / "custom_manifest.json"
+    man_custom = hydrate_all(
+        raw_dir=custom_raw,
+        manifest_path=custom_manifest,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(mutate_first_nih_title="CUSTOM PATHS", override_first_nih_amount=666000.0),
+    )
+    assert custom_manifest.exists()
+    assert len(list(custom_raw.glob("*.jsonl"))) == 12
+    assert man_custom["sources"][0]["sha256"] != man_canon["sources"][0]["sha256"]
+
+    res_custom = _run_fresh_verify_subprocess(custom_raw, custom_manifest)
+    assert res_custom.returncode == 0, res_custom.stderr
+
+    # Canonical snapshot remains completely untouched!
+    assert resolve_active_snapshot(raw_dir, manifest_path).generation_id == canon_gen_id
+    assert _run_fresh_verify_subprocess(raw_dir, manifest_path).returncode == 0
+
+
+def test_uncoded_funding_n43_blank_activity_and_unkeyed_parent_conservation(tmp_path: Path) -> None:
+    """P1-3 regression: uncoded funding entry -> UNKNOWN_AGENCY_REVIEW; N43 & blank activity excluded; unkeyed parent captured & gated."""
+    # 1. Pure unit checks
+    codes, has_uncoded = extract_reporter_funding_codes([{"code": "HL"}, {"name": "Uncoded Entry"}])
+    assert codes == ["HL"] and has_uncoded is True
+    mixed_uncoded = classify_reporter_project_year_agency("HL", codes, has_uncoded_funding_entry=has_uncoded)
+    assert mixed_uncoded.has_unknown_funding is True
+    assert mixed_uncoded.agency_scope == "UNKNOWN_AGENCY_REVIEW"
+
+    assert classify_reporter_instrument_scope("R01") == "COMPARABLE_GRANT_OR_COOP_INSTRUMENT"
+    assert classify_reporter_instrument_scope("U01") == "COMPARABLE_GRANT_OR_COOP_INSTRUMENT"
+    assert classify_reporter_instrument_scope("DP2") == "COMPARABLE_GRANT_OR_COOP_INSTRUMENT"
+    assert classify_reporter_instrument_scope("N43") == "OUT_OF_SCOPE_INSTRUMENT_CONTRACT"
+    assert classify_reporter_instrument_scope("N01") == "OUT_OF_SCOPE_INSTRUMENT_CONTRACT"
+    assert classify_reporter_instrument_scope("OT3") == "OUT_OF_SCOPE_INSTRUMENT_OT"
+    assert classify_reporter_instrument_scope("") == "OUT_OF_SCOPE_INSTRUMENT_UNKNOWN"
+    assert classify_reporter_instrument_scope(None) == "OUT_OF_SCOPE_INSTRUMENT_UNKNOWN"
+    assert classify_reporter_instrument_scope("ZIA") == "OUT_OF_SCOPE_INSTRUMENT_OTHER"
+
+    # 2. Synthetic warehouse #1: uncoded funding entry + N43 contract + blank activity code
+    ucsf = [i for i in INSTITUTIONS if i.slug == "ucsf"][0]
+    extra_scope_rows = [
+        {
+            "appl_id": 910001,
+            "core_project_num": "R01UNC00001",
+            "project_num": "1R01UNC00001-01",
+            "activity_code": "R01",
+            "fiscal_year": 2022,
+            "award_amount": 310000.0,
+            "direct_cost_amt": 200000.0,
+            "indirect_cost_amt": 110000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI"},
+            "agency_ic_fundings": [
+                {"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI", "fy": 2022, "total_cost": 210000.0},
+                {"name": "Uncoded Funding Line", "fy": 2022, "total_cost": 100000.0},
+            ],
+            "project_title": "Valid NIH Code Plus Uncoded Funding Entry",
+        },
+        {
+            "appl_id": 910002,
+            "core_project_num": "75N43022C01",
+            "project_num": "75N43022C01-01",
+            "activity_code": "N43",
+            "fiscal_year": 2022,
+            "award_amount": 420000.0,
+            "direct_cost_amt": 300000.0,
+            "indirect_cost_amt": 120000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "AI", "abbreviation": "NIAID", "name": "NIAID"},
+            "agency_ic_fundings": [{"code": "AI", "abbreviation": "NIAID", "name": "NIAID", "fy": 2022, "total_cost": 420000.0}],
+            "project_title": "SBIR N43 Contract",
+        },
+        {
+            "appl_id": 910003,
+            "core_project_num": "R01BLK00001",
+            "project_num": "1R01BLK00001-01",
+            "activity_code": "",
+            "fiscal_year": 2022,
+            "award_amount": 190000.0,
+            "direct_cost_amt": 130000.0,
+            "indirect_cost_amt": 60000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI"},
+            "agency_ic_fundings": [{"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI", "fy": 2022, "total_cost": 190000.0}],
+            "project_title": "Blank Activity Code Row",
+        },
+    ]
+    raw1 = tmp_path / "case1" / "raw"
+    man1 = tmp_path / "case1" / "source_manifest.json"
+    hydrate_all(raw_dir=raw1, manifest_path=man1, write_manifest=True, post_fn=_make_mock_api_post_fn(extra_nih_rows_by_slug={"ucsf": extra_scope_rows}))
+    conn1, _ = build_warehouse(raw_dir=raw1, manifest_path=man1, db_path=tmp_path / "case1.duckdb")
+    try:
+        tests1 = run_warehouse_tests(conn1)
+        assert all(t.passed for t in tests1), [(t.name, t.detail) for t in tests1 if not t.passed]
+        assert conn1.execute(
+            "SELECT fain FROM mart_grant_reconciliation WHERE fain IN ('R01UNC00001', '75N43022C01', 'R01BLK00001')"
+        ).fetchall() == []
+        assert conn1.execute(
+            "SELECT fain FROM mart_fa_compliance_audit WHERE fain = 'R01UNC00001'"
+        ).fetchall() == []
+        excl = {
+            r[0]: (r[1], r[2], float(r[3]))
+            for r in conn1.execute(
+                "SELECT fain, comparison_scope, exclusion_category, nih_fy22_25_award_amount FROM nih_out_of_comparison_scope_awards"
+            ).fetchall()
+        }
+        assert excl["R01UNC00001"] == ("OUT_OF_SCOPE_UNKNOWN_AGENCY", "OUT_OF_SCOPE_MIXED_OR_UNKNOWN_AGENCY", 310000.0)
+        assert excl["75N43022C01"] == ("OUT_OF_SCOPE_INSTRUMENT_CONTRACT", "OUT_OF_SCOPE_INSTRUMENT", 420000.0)
+        assert excl["R01BLK00001"] == ("OUT_OF_SCOPE_INSTRUMENT_UNKNOWN", "OUT_OF_SCOPE_INSTRUMENT", 190000.0)
+    finally:
+        conn1.close()
+
+    # 3. Synthetic warehouse #2: unkeyed parent row (blank core_project_num) is explicitly captured & fails SQL gate
+    unkeyed_row = [
+        {
+            "appl_id": 910099,
+            "core_project_num": "",
+            "project_num": "1R01UNKEYED-01",
+            "activity_code": "R01",
+            "fiscal_year": 2022,
+            "award_amount": 125000.0,
+            "direct_cost_amt": 80000.0,
+            "indirect_cost_amt": 45000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI"},
+            "agency_ic_fundings": [{"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI", "fy": 2022, "total_cost": 125000.0}],
+            "project_title": "Unkeyed Parent Row Missing Core Project Number",
+        }
+    ]
+    raw2 = tmp_path / "case2" / "raw"
+    man2 = tmp_path / "case2" / "source_manifest.json"
+    hydrate_all(raw_dir=raw2, manifest_path=man2, write_manifest=True, post_fn=_make_mock_api_post_fn(extra_nih_rows_by_slug={"ucsf": unkeyed_row}))
+    conn2, _ = build_warehouse(raw_dir=raw2, manifest_path=man2, db_path=tmp_path / "case2.duckdb")
+    try:
+        captured = conn2.execute("SELECT appl_id, award_amount FROM nih_unkeyed_parent_rows").fetchall()
+        assert captured == [(910099, 125000.0)]
+        tests2 = {t.name: t for t in run_warehouse_tests(conn2)}
+        ctl3 = tests2["nih_in_cohort_to_comparable_plus_scope_exclusions_tieout"]
+        assert ctl3.passed is False, "Unkeyed parent row must NOT pass source conservation gate silently!"
+        assert "unkeyed parent=$125,000.00 (1 rows)" in ctl3.detail
+        assert "(diff=$0.00)" in ctl3.detail
+    finally:
+        conn2.close()
+
+
+def test_monetary_overflow_1e999_rejected_in_verify_fetchers_and_warehouse(tmp_path: Path) -> None:
+    """P1-4 regression: exponent overflow (1e999) in re-hashed extracts OR API responses is rejected before DuckDB."""
+    inst = INSTITUTIONS[0]
+    http_date = "Mon, 07 Dec 2026 22:00:00 GMT"
+
+    # 1. In-memory API fetcher checks for inf / -inf / nan on NIH & USASpending monetary fields
+    with pytest.raises(ManifestError, match="non-finite or invalid monetary"):
+        fetch_nih_institution(
+            inst,
+            post_fn=lambda url, payload: (
+                {
+                    "results": [
+                        {
+                            "appl_id": 1001,
+                            "fiscal_year": payload["criteria"]["fiscal_years"][0],
+                            "award_amount": float("inf"),
+                        }
+                    ],
+                    "meta": {"total": 1},
+                },
+                http_date,
+            ),
+        )
+    with pytest.raises(ManifestError, match="non-finite or invalid monetary"):
+        fetch_nih_institution(
+            inst,
+            post_fn=lambda url, payload: (
+                {
+                    "results": [
+                        {
+                            "appl_id": 1002,
+                            "fiscal_year": payload["criteria"]["fiscal_years"][0],
+                            "award_amount": 500000.0,
+                            "agency_ic_fundings": [{"code": "HL", "total_cost": float("inf")}],
+                        }
+                    ],
+                    "meta": {"total": 1},
+                },
+                http_date,
+            ),
+        )
+
+    base_usa = {
+        "Award ID": "R01INF00001",
+        "generated_internal_id": "ASST_NON_R01INF00001_075",
+        "Recipient Name": inst.display_name,
+        "Recipient UEI": inst.uei,
+        "Award Type": "GRANT",
+        "Start Date": "2022-01-01",
+        "End Date": "2026-12-31",
+        "Award Amount": float("inf"),
+        "Total Outlays": 400000.0,
+        "Awarding Agency": USASPENDING_EXPECTED_AGENCY,
+        "Awarding Sub Agency": USASPENDING_EXPECTED_SUB_AGENCY,
+    }
+    with pytest.raises(ManifestError, match="non-finite or invalid monetary"):
+        fetch_usaspending_institution(
+            inst,
+            post_fn=lambda url, payload: ({"results": [base_usa], "page_metadata": {"page": 1, "hasNext": False}}, http_date),
+            verify_combined_count=False,
+        )
+    with pytest.raises(ManifestError, match="non-finite or invalid monetary"):
+        fetch_usaspending_institution(
+            inst,
+            post_fn=lambda url, payload: (
+                {"results": [dict(base_usa, **{"Award Amount": 100000.0, "Total Outlays": float("-inf")})], "page_metadata": {"page": 1, "hasNext": False}},
+                http_date,
+            ),
+            verify_combined_count=False,
+        )
+
+    # 2. Correctly re-hashed scratch extract containing literal `"award_amount": 1e999`
+    raw_dir = tmp_path / "overflow_nih" / "raw"
+    manifest_path = tmp_path / "overflow_nih" / "source_manifest.json"
+    hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=_make_mock_api_post_fn())
+    # Copy to standalone directory so we can tamper raw bytes and re-hash manifest cleanly
+    tamper_raw = tmp_path / "tamper_nih" / "raw"
+    shutil.copytree(resolve_active_snapshot(raw_dir, manifest_path).raw_dir, tamper_raw)
+    tamper_manifest = tmp_path / "tamper_nih" / "source_manifest.json"
+    m = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    nih_entry = next(s for s in m["sources"] if s["source_id"] == "nih_reporter_umich")
+    nih_file = tamper_raw / nih_entry["relative_path"]
+    original_text = nih_file.read_text(encoding="utf-8")
+    assert '"award_amount": 500000.0' in original_text
+    overflow_text = original_text.replace('"award_amount": 500000.0', '"award_amount": 1e999', 1)
+    nih_file.write_text(overflow_text, encoding="utf-8")
+    nih_entry["sha256"] = sha256_file(nih_file)
+    nih_entry["byte_size"] = nih_file.stat().st_size
+    tamper_manifest.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
+
+    # Even with exact matching SHA-256 and byte_size, verify_raw_sources, CLI verify, AND build_warehouse MUST reject 1e999!
+    with pytest.raises(ManifestError, match="Non-finite or overflowed JSON float"):
+        verify_raw_sources(raw_dir=tamper_raw, manifest_path=tamper_manifest)
+    res_cli = _run_fresh_verify_subprocess(tamper_raw, tamper_manifest)
+    assert res_cli.returncode != 0
+    assert "Non-finite or overflowed JSON float" in (res_cli.stderr + res_cli.stdout)
+    with pytest.raises(ManifestError, match="Non-finite or overflowed JSON float"):
+        build_warehouse(raw_dir=tamper_raw, manifest_path=tamper_manifest, db_path=tmp_path / "overflow.duckdb")
+
+    # 3. Same for USASpending `"Award Amount": 1e999` cleanly re-hashed
+    tamper_usa_raw = tmp_path / "tamper_usa" / "raw"
+    shutil.copytree(resolve_active_snapshot(raw_dir, manifest_path).raw_dir, tamper_usa_raw)
+    tamper_usa_manifest = tmp_path / "tamper_usa" / "source_manifest.json"
+    m_usa = json.loads(manifest_path.read_text(encoding="utf-8"))
+    usa_entry = next(s for s in m_usa["sources"] if s["source_id"] == "usaspending_umich")
+    usa_file = tamper_usa_raw / usa_entry["relative_path"]
+    usa_text = usa_file.read_text(encoding="utf-8")
+    assert '"Award Amount": 1000000.0' in usa_text
+    usa_file.write_text(usa_text.replace('"Award Amount": 1000000.0', '"Award Amount": 1e999', 1), encoding="utf-8")
+    usa_entry["sha256"] = sha256_file(usa_file)
+    usa_entry["byte_size"] = usa_file.stat().st_size
+    tamper_usa_manifest.write_text(json.dumps(m_usa, indent=2) + "\n", encoding="utf-8")
+
+    with pytest.raises(ManifestError, match="Non-finite or overflowed JSON float"):
+        verify_raw_sources(raw_dir=tamper_usa_raw, manifest_path=tamper_usa_manifest)

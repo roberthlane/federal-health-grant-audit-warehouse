@@ -313,7 +313,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 20880590.0,
         "sample_project_title": "CENTERS OF EXCELLENCE FOR INFLUENZA RESEARCH AND RESPONSE: UNIVERSAL INFLUENZA VACCINE RESEARCH ACTIVITIES",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -333,7 +333,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 16359370.0,
         "sample_project_title": "GENOTYPING SERVICES USING GWAS GLOBAL DIVERSITY ARRAY FOR NICHD (HUNT)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -353,7 +353,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 12803102.0,
         "sample_project_title": "Patient Safety Monitoring in International Laboratories (SMILE)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -373,7 +373,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 10443705.0,
         "sample_project_title": "HIGH THROUGHPUT GENOTYPING AND DNA SEQUENCING FOR STUDYING THE GENETIC CONTRIBUTIONS TO HUMAN HEALTH AND DISEASE -WHOLE GENOME SEQUENCING (30X) FOR NHGRI (QUINLAN)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -393,7 +393,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 4714816.0,
         "sample_project_title": "THE ATHEROSCLEROSIS RISK IN COMMUNITIES (ARIC) STUDY - FIELD CENTER - TASK ORDER 01, TASK AREA A",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -413,7 +413,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 3861440.0,
         "sample_project_title": "Boston Birth Cohort - Autism Data Science Initiative (BBC-ADSI)",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -433,7 +433,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 3418636.0,
         "sample_project_title": "A STUDY TO ASSESS EFFICACY, SAFTETY AND PHARMACOKINETICS OF EYU688 IN HEALTHY PARTICIPANTS CHALLENGED WITH DENGUE SEROTYPE 2",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -453,7 +453,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 2085601.0,
         "sample_project_title": "TASK AREA A - MESA CORE OPERATIONS, FIELD CENTER.",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -473,7 +473,7 @@
         "max_fy": 2022,
         "nih_fy22_25_award_amount": 1979793.0,
         "sample_project_title": "Project Safe Schools: Re-opening schools SAFELY for Native American youth",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -493,7 +493,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 749068.0,
         "sample_project_title": "EXPANDING THE GENOMIC DATA SCIENCE COMMUNITY NETWORK FOR NHGRI.",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -513,7 +513,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 442627.0,
         "sample_project_title": "MULTI-ETHNIC STUDY OF ATHEROSCLEROSIS (MESA)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -533,7 +533,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 281874.0,
         "sample_project_title": "Understand the mechanisms through which genetics, biology, and social determinants affect cancer risk and outcomes in diverse populations, to motivate interventions to reduce cancer inequities",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -553,7 +553,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 138807.0,
         "sample_project_title": "CORE FUNCTION ACTIVITIES TASK ORDER FOR ADVISORY SERVICES AND ADMINISTRATIVE REPORTING",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -573,7 +573,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 124996.0,
         "sample_project_title": "NINDS SCIENTIFIC RESEARCH PREPARATORY SUMMER COURSE PROGRAM - AMERICAN INDIAN/ALASKA NATIVE (AI/AN)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -593,7 +593,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 16122.0,
         "sample_project_title": "CCTN-CONTRACEPTIVE DEVELOPMENT PROGRAM-NICHD CONTRACEPTIVE CLINICAL TRIALS NETWORK-FEMALE SITES-CORE FUNCTION ACTIVITIES",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -613,7 +613,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 2500.0,
         "sample_project_title": "Pre-Clinical Models of Infectious Diseases",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "mdanderson",
@@ -633,7 +633,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 5886058.0,
         "sample_project_title": "PREVENT Cancer Preclinical Drug Development Program: Preclinical Efficacy and Intermediate Endpoint Biomarkers-- Targeting the PARP Pathway for the Prevention of Breast Cancer",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "mdanderson",
@@ -653,7 +653,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 1246808.0,
         "sample_project_title": "TO Title: Contract Orientation & Kickoff Meeting for Preclinical Services for PREVENTBase IDIQ Title: PREVENT Cancer Preclinical Drug Development Program: Preclinical Efficacy and Intermediate End",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "mdanderson",
@@ -673,7 +673,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 444051.0,
         "sample_project_title": "OTHER FUNCTIONS - CANCER PREVENTION AGENT DEVELOPMENT PROGRAM: EARLY PHASE CLINICAL RESEARCH",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "ucsf",
@@ -693,7 +693,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 19467410.0,
         "sample_project_title": "SEER CORE INFRASTRUCTURE SUPPORT",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "ucsf",
@@ -713,7 +713,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 7234660.0,
         "sample_project_title": "SUBPOPULATIONS AND INTERMEDIATE OUTCOMES IN COPD (SPIROMICS) III - SPIROMICS - TASK AREA B",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "ucsf",
@@ -733,7 +733,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 6721823.0,
         "sample_project_title": "PROMINENT - UCSF",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "ucsf",
@@ -753,7 +753,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 381988.0,
         "sample_project_title": "MATCHMAKERS - Solving T-cell receptor recognition and design via integrated high-throughput screening and structural, functional and computational approaches",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "ucsf",
@@ -773,7 +773,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 28626.0,
         "sample_project_title": "CCTN-CONTRACEPTIVE DEVELOPMENT PROGRAM, FEMAILE SITES-CORE FUNCTION ACTIVITIES",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "ucsf",
@@ -793,7 +793,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 2500.0,
         "sample_project_title": "Pre-Clinical Models of Infectious Diseases",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umich",
@@ -813,7 +813,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 10031948.0,
         "sample_project_title": "NHLBI TRANS-OMICS FOR PRECISION MEDICINE (TOPMED) INFORMATICS RESEARCH CENTER (IRC)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umich",
@@ -833,7 +833,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 9225361.0,
         "sample_project_title": "TRANS-OMICS FOR PRECISION MEDICINE (TOPMED) INFORMATICS RESEARCH CENTER (IRC)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umich",
@@ -853,7 +853,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 1983847.0,
         "sample_project_title": "Co-designing Ethical Multimodal AI Systems for Mapping T1D Progression",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umich",
@@ -873,7 +873,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 1176903.0,
         "sample_project_title": "NATIONAL ADDICTION AND HIV DATA ARCHIVE PROGRAM. APRIL 1, 2019 - MARCH 31, 2020. N01DA-19-5587.",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umich",
@@ -893,7 +893,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 1086994.0,
         "sample_project_title": "NATIONAL ADDICTION AND HEALTH DATA ARCHIVE PROGRAM",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -913,7 +913,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 5086390.0,
         "sample_project_title": "THE ATHEROSCLEROSIS RISK IN COMMUNITIES (ARIC) STUDY - FIELD CENTER - TASK ORDER 01, TASK AREA A",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -933,7 +933,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 2852434.0,
         "sample_project_title": "CHEMICAL SYNTHESIS FACILITY ",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -953,7 +953,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 2204388.0,
         "sample_project_title": "ANALYSIS OF CUSHING DISEASE WHOLE EXOME SEQUENCING DATA 2020",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -973,7 +973,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 2186914.0,
         "sample_project_title": "Task Area A shall encompass annual follow-up of cohort members, clinical events investigations, study operations, and data analysis and manuscript writing. If implemented, Task A.1 will provide fundin",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -993,7 +993,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 1659644.0,
         "sample_project_title": "CORONARY ARTERY RISK DEVELOPMENT IN YOUNG ADULTS (CARDIA) STUDY - UNIVERSITY OF MINNESOTA FIELD CENTER.",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1013,7 +1013,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 1225349.0,
         "sample_project_title": "SEER-MEDICARE AND SEER-MEDICAID SCIENTIFIC AND TECHNICAL SUPPORT SERVICES",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1033,7 +1033,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 891033.0,
         "sample_project_title": "SYNTHETIC CHEMISTRY SUPPORT FOR THE TDB MEDICINAL CHEMISTRY TEAM",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1053,7 +1053,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 523696.0,
         "sample_project_title": "MULTI-ETHNIC STUDY OF ATHEROSCLEROSIS (MESA)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1073,7 +1073,7 @@
         "max_fy": 2022,
         "nih_fy22_25_award_amount": 501482.0,
         "sample_project_title": "CARDIA MINNEAPOLIS FC - TASK AREA A OPY1 PERIOD OF PERFORMANCE: 07/01/2019 - 06/30/2020",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1093,7 +1093,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 249959.0,
         "sample_project_title": "THE OBJECTIVE OF THIS CONTRACT IS TO PROVIDE AND MAINTAIN THE INFRASTRUCTURE FOR DISTRIBUTION OF LIVER TISSUES PREVIOUSLY COLLECTED BY THE CURRENT LIV",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1113,7 +1113,7 @@
         "max_fy": 2022,
         "nih_fy22_25_award_amount": 121974.0,
         "sample_project_title": "Liver Tissue and Cell Distribution System (LTCDS)",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1133,7 +1133,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 69567.0,
         "sample_project_title": "REGENTS OF THE UNIVERSITY OF MINNESOTA:1107499 [24-002026]",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1153,7 +1153,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 65596.0,
         "sample_project_title": "IDIQ BASE BIOMEDICAL ASSAY LABORATORY FOR THE DIVISION OF POPULATION HEALTH RESEARCH - PROJECT TRACKING AND CONSULTATION",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1173,7 +1173,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 30000.0,
         "sample_project_title": "Support for PUBLIC USE FOOD FREQUENCY QUESTIONNAIRE.",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "umn",
@@ -1193,7 +1193,7 @@
         "max_fy": 2023,
         "nih_fy22_25_award_amount": 29000.0,
         "sample_project_title": "NCI RESEARCH LEVEL NUTRIENT AND FOOD GROUP DATABASE ",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "utsw",
@@ -1213,7 +1213,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 1644203.0,
         "sample_project_title": "eDyNAmiC-TEXASSW",
-        "exclusion_reason": "NIH Other Transaction agreement (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "utsw",
@@ -1233,7 +1233,7 @@
         "max_fy": 2024,
         "nih_fy22_25_award_amount": 1272385.0,
         "sample_project_title": "SUPPORT SERVICES FOR ASSESSING OUTCOMES OF HEALTH SYSTEM SUICIDE RISK SCREENING PROGRAMS",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "utsw",
@@ -1253,7 +1253,7 @@
         "max_fy": 2025,
         "nih_fy22_25_award_amount": 143074.0,
         "sample_project_title": "NIAAA Medications Development Clinical Investigations Network for the Treatment of Alcohol Use Disorder ",
-        "exclusion_reason": "NIH R&D contract (outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
+        "exclusion_reason": "NIH R&D contract (N-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)"
       },
       {
         "institution_slug": "jhu",
@@ -5276,7 +5276,7 @@
     {
       "name": "nih_in_cohort_to_comparable_plus_scope_exclusions_tieout",
       "passed": true,
-      "detail": "full in-cohort=$13,260,294,309.00 (9959 keys, 24589 parent yrs) == comparable NIH=$12,808,028,534.00 (9711 keys) + instrument N01/N02/OT2=$163,979,112.00 (48 keys) + non-NIH agency=$288,286,663.00 (200 keys) + mixed/unknown agency=$0.00 (0 keys) (diff=$0.00)"
+      "detail": "staged in-cohort=$13,260,294,309.00 (9959 keyed, 24589 parent yrs) == comparable NIH=$12,808,028,534.00 (9711 keys) + instrument excl=$163,979,112.00 (48 keys) + non-NIH agency=$288,286,663.00 (200 keys) + mixed/unknown agency=$0.00 (0 keys) + unkeyed parent=$0.00 (0 rows) (diff=$0.00)"
     },
     {
       "name": "cohort_uei_attribution_integrity",
@@ -5301,7 +5301,7 @@
     {
       "name": "complete_mutually_exclusive_status",
       "passed": true,
-      "detail": "null status=0; leaked N01/N02/OT2=0; leaked non-NIH recon=0; leaked non-NIH F&A=0"
+      "detail": "null status=0; leaked non-grant/blank instruments=0; leaked non-NIH recon=0; leaked non-NIH F&A=0"
     },
     {
       "name": "preserve_null_vs_zero_outlays",

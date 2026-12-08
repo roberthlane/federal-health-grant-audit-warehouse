@@ -47,9 +47,18 @@ USASPENDING_ALLOWED_AWARD_TYPES: frozenset[str] = (
     USASPENDING_LEGACY_AWARD_TYPES | USASPENDING_DAIMS_AWARD_TYPES
 )
 
-# NIH activity codes representing R&D contracts (N01, N02) and Other Transactions (OT2),
-# which are outside the USASpending grant & cooperative-agreement comparison scope.
+# NIH instrument classification rules aligned to USASpending grants & cooperative agreements (02-05, F001/F002):
+# - Documented grant & cooperative-agreement assistance series prefixes (C, D, F, G, K, P, R, S, T, U)
+#   with standard 3-character NIH activity-code shape (e.g., R01, U01, K23, T32, F31, DP2, P30, C06, G08, S10).
+# - N-series activity codes (N01, N02, N43, N44, etc.) are NIH R&D contracts.
+# - OT-series activity codes (OT1, OT2, OT3, etc.) are NIH Other Transaction agreements.
+# - Blank, missing, intramural (Z*), loan-repayment (L*), or unrecognized codes are excluded from comparable grants.
 NIH_NON_GRANT_COMPARISON_ACTIVITY_CODES: tuple[str, ...] = ("N01", "N02", "OT2")
+NIH_GRANT_COOP_SERIES_PREFIXES: frozenset[str] = frozenset(
+    {"C", "D", "F", "G", "K", "P", "R", "S", "T", "U"}
+)
+NIH_CONTRACT_SERIES_PREFIXES: tuple[str, ...] = ("N",)
+NIH_OT_SERIES_PREFIXES: tuple[str, ...] = ("OT",)
 
 # Documented NIH Institute/Center (IC) codes in NIH RePORTER API v2 (27 NIH ICs + Office of the Director
 # + NIH Clinical Center / CIT / CSR / legacy NCRR/NIGMS codes). Used alongside agency_ic_admin and
