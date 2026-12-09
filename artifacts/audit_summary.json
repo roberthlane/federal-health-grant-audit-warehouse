@@ -13,8 +13,8 @@
     "quarantined_usaspending_out_of_cohort_rows": 0,
     "staged_usaspending_unique_fains": 12636,
     "total_raw_rows": 41625,
-    "sql_tests_passed": 12,
-    "sql_tests_total": 12
+    "sql_tests_passed": 13,
+    "sql_tests_total": 13
   },
   "quarantine_summary": {
     "nih_quarantined_row_count": 3,
@@ -79,7 +79,18 @@
     ]
   },
   "comparison_scope_exclusions": {
-    "agency_scope_methodology_note": "Comparable RePORTER scope is defined at project-year grain keeping agency_ic_admin (administering agency, closest analog to USASpending's Awarding Sub Agency filter) and agency_ic_fundings (funding agencies) distinct. Only project-years both administered and funded exclusively by documented NIH ICs (NIH_ADMIN_AND_FUNDED) with grant/cooperative-agreement activity codes enter the comparable NIH ledger; NIH contracts/OTs (N01/N02/OT2), non-NIH agencies (AHRQ, CDC, FDA, ATSDR), and any mixed or unknown-agency project-years are excluded without double counting and reconciled to $0.00.",
+    "agency_scope_methodology_note": "Comparable RePORTER scope is defined at project-year grain keeping agency_ic_admin (administering agency, closest analog to USASpending's Awarding Sub Agency filter) and agency_ic_fundings (funding agencies) distinct. Only project-years both administered and funded exclusively by documented NIH ICs (NIH_ADMIN_AND_FUNDED) with activity codes in the versioned NIH grant/cooperative-agreement catalog (https://grants.nih.gov/funding/activity-codes, catalog 2026-12-09) enter the comparable NIH ledger; excluded instruments observed (N01/N02/OT2), non-NIH agencies (AHRQ, CDC, FDA, ATSDR), and any mixed, unknown-agency, or unrecognized-instrument project-years are excluded without double counting and reconciled to $0.00.",
+    "activity_code_catalog_source": "https://grants.nih.gov/funding/activity-codes",
+    "activity_code_catalog_version": "2026-12-09",
+    "instrument_exclusion_summary_label": "N01/N02 Contracts & OT2",
+    "observed_contract_codes": [
+      "N01",
+      "N02"
+    ],
+    "observed_ot_codes": [
+      "OT2"
+    ],
+    "observed_other_instrument_codes": [],
     "full_in_cohort_nih_keys": 9959,
     "full_in_cohort_nih_obligations_usd": 13260294309.0,
     "comparable_nih_keys": 9711,
@@ -88,6 +99,8 @@
     "excluded_contract_obligations_usd": 147124144.0,
     "excluded_ot_keys": 7,
     "excluded_ot_obligations_usd": 16854968.0,
+    "excluded_other_instrument_keys": 0,
+    "excluded_other_instrument_obligations_usd": 0,
     "excluded_instrument_keys": 48,
     "excluded_instrument_obligations_usd": 163979112.0,
     "excluded_non_nih_agency_keys": 200,
@@ -5272,6 +5285,11 @@
       "name": "nih_raw_to_staged_plus_quarantine_conservation",
       "passed": true,
       "detail": "raw=28989 == staged(28986) + quarantined(3); quarantined parent=$940,246.00, diff=$0.00"
+    },
+    {
+      "name": "usaspending_raw_to_staged_plus_quarantine_conservation",
+      "passed": true,
+      "detail": "raw=12636 ($31,644,284,062.02) == staged(12636, $31,644,284,062.02) + quarantined(0, $0.00) + conflicting/unkeyed(0, $0.00) (diff=$0.00)"
     },
     {
       "name": "nih_in_cohort_to_comparable_plus_scope_exclusions_tieout",

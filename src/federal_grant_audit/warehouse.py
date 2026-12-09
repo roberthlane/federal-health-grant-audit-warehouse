@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import hashlib
 import math
 from pathlib import Path
-import re
 from typing import Any
 
 import duckdb
@@ -16,15 +16,17 @@ from .hydrate import (
     ManifestError,
     ResolvedSnapshot,
     _json_loads_strict,
-    resolve_active_snapshot,
+    open_pinned_snapshot,
     verify_raw_sources,
 )
 from .sources import (
     INSTITUTIONS,
     INSTITUTIONS_BY_SLUG,
-    NIH_GRANT_COOP_SERIES_PREFIXES,
+    NIH_CONTRACT_ACTIVITY_CODES,
+    NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES,
     NIH_IC_CODES,
-    NIH_NON_GRANT_COMPARISON_ACTIVITY_CODES,
+    NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES,
+    NIH_OTHER_TRANSACTION_ACTIVITY_CODES,
     NON_NIH_REPORTER_IC_TO_AGENCY,
 )
 
@@ -106,30 +108,28 @@ def _norm_upper(val: Any) -> str | None:
     return s if s else None
 
 
-_NIH_GRANT_COOP_CODE_RE = re.compile(r"^[CDFGKPRSTU][A-Z0-9]{2}$")
-
-
 def classify_reporter_instrument_scope(activity_code: str | None) -> str:
-    """Enforce documented NIH grant & cooperative-agreement instrument eligibility.
+    """Enforce versioned, source-backed NIH activity-code catalog eligibility (https://grants.nih.gov/funding/activity-codes).
 
-    - N* codes (N01, N02, N43, N44, etc.): NIH R&D contracts -> OUT_OF_SCOPE_INSTRUMENT_CONTRACT
-    - OT* codes (OT1, OT2, OT3, etc.): Other Transactions -> OUT_OF_SCOPE_INSTRUMENT_OT
     - Blank/missing activity code -> OUT_OF_SCOPE_INSTRUMENT_UNKNOWN
-    - Documented 3-char assistance grant/cooperative-agreement codes in C/D/F/G/K/P/R/S/T/U series
-      -> COMPARABLE_GRANT_OR_COOP_INSTRUMENT
-    - Any other non-assistance or unrecognized code (e.g. ZIA intramural, L30 loan repayment)
-      -> OUT_OF_SCOPE_INSTRUMENT_OTHER
+    - Documented NIH R&D contracts (N01, N02, N43, N44) -> OUT_OF_SCOPE_INSTRUMENT_CONTRACT
+    - Documented NIH Other Transactions (OT1, OT2, OT3) -> OUT_OF_SCOPE_INSTRUMENT_OT
+    - Documented NIH grant & cooperative-agreement assistance codes -> COMPARABLE_GRANT_OR_COOP_INSTRUMENT
+    - Documented non-assistance mechanisms (intramural Z*, loan repayment L*, IAA Y*, X*) -> OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE
+    - Any unrecognized code (e.g. RZZ) -> OUT_OF_SCOPE_INSTRUMENT_UNRECOGNIZED_REVIEW (never admitted to comparable cohort)
     """
     code = _norm_upper(activity_code)
     if not code:
         return "OUT_OF_SCOPE_INSTRUMENT_UNKNOWN"
-    if code.startswith("N"):
+    if code in NIH_CONTRACT_ACTIVITY_CODES:
         return "OUT_OF_SCOPE_INSTRUMENT_CONTRACT"
-    if code.startswith("OT"):
+    if code in NIH_OTHER_TRANSACTION_ACTIVITY_CODES:
         return "OUT_OF_SCOPE_INSTRUMENT_OT"
-    if code[0] in NIH_GRANT_COOP_SERIES_PREFIXES and _NIH_GRANT_COOP_CODE_RE.fullmatch(code):
+    if code in NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES:
         return "COMPARABLE_GRANT_OR_COOP_INSTRUMENT"
-    return "OUT_OF_SCOPE_INSTRUMENT_OTHER"
+    if code in NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES:
+        return "OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE"
+    return "OUT_OF_SCOPE_INSTRUMENT_UNRECOGNIZED_REVIEW"
 
 
 def extract_reporter_funding_codes(fundings_raw: Any) -> tuple[list[str], bool]:
@@ -229,17 +229,135 @@ def build_warehouse(
     db_path: Path = DEFAULT_DB_PATH,
     *,
     on_resolved_snapshot: Callable[[ResolvedSnapshot], None] | None = None,
+    on_verified_snapshot: Callable[[ResolvedSnapshot, dict[str, Any]], None] | None = None,
 ) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any]]:
-    """Resolve active snapshot once, verify SHA-256 manifest, ingest all 12 files, align agency/instrument scope, and materialize marts."""
-    snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
-    if on_resolved_snapshot is not None:
-        on_resolved_snapshot(snap)
-    manifest = verify_raw_sources(
-        raw_dir=snap.raw_dir,
-        manifest_path=snap.manifest_path,
-        _already_resolved=True,
-    )
-    resolved_raw = snap.raw_dir
+    """Pin active snapshot once (manifest bytes + raw dir FD), verify SHA-256 manifest, ingest all 12 files from that exact FD, align agency/instrument scope, and materialize marts."""
+    nih_buffer: list[tuple[Any, ...]] = []
+    usa_buffer: list[tuple[Any, ...]] = []
+
+    with open_pinned_snapshot(raw_dir=raw_dir, manifest_path=manifest_path) as pin:
+        if on_resolved_snapshot is not None:
+            on_resolved_snapshot(pin.snapshot)
+        manifest = verify_raw_sources(
+            raw_dir=pin.snapshot.raw_dir,
+            manifest_path=pin.snapshot.manifest_path,
+            _pinned_snapshot=pin,
+        )
+        if on_verified_snapshot is not None:
+            on_verified_snapshot(pin.snapshot, manifest)
+
+        for entry in manifest["sources"]:
+            rel = entry["relative_path"]
+            slug = entry["institution_slug"]
+            exp_uei = entry["uei"].strip().upper()
+            exp_org = INSTITUTIONS_BY_SLUG[slug].nih_org_name.strip().upper()
+            sid = entry["source_id"]
+            hasher = hashlib.sha256()
+            actual_bytes = 0
+
+            if entry["system"] == "NIH RePORTER API v2":
+                with pin.open_raw_binary(rel) as bfh:
+                    for raw_line in bfh:
+                        hasher.update(raw_line)
+                        actual_bytes += len(raw_line)
+                        line = raw_line.decode("utf-8")
+                        if not line.strip():
+                            continue
+                        row = _json_loads_strict(line)
+                        org = row.get("organization") or {}
+                        ic = row.get("agency_ic_admin") or {}
+                        funding_codes, has_uncoded_funding = extract_reporter_funding_codes(
+                            row.get("agency_ic_fundings")
+                        )
+                        agency_cls = classify_reporter_project_year_agency(
+                            ic.get("code") if isinstance(ic, dict) else None,
+                            funding_codes,
+                            has_uncoded_funding_entry=has_uncoded_funding,
+                        )
+                        inst_scope = classify_reporter_instrument_scope(row.get("activity_code"))
+                        row_uei = _norm_upper(org.get("primary_uei"))
+                        row_org_name = org.get("org_name")
+                        row_org_upper = _norm_upper(row_org_name)
+                        uei_ok = (row_uei == exp_uei) and (row_org_upper == exp_org)
+                        nih_buffer.append(
+                            (
+                                sid,
+                                slug,
+                                exp_uei,
+                                row_uei,
+                                row_org_name,
+                                org.get("org_city"),
+                                org.get("org_state"),
+                                uei_ok,
+                                int(row["appl_id"]),
+                                row.get("project_num"),
+                                row.get("core_project_num"),
+                                row.get("activity_code"),
+                                int(row["fiscal_year"]) if row.get("fiscal_year") is not None else None,
+                                _safe_float(row.get("award_amount"), "award_amount"),
+                                _safe_float(row.get("direct_cost_amt"), "direct_cost_amt"),
+                                _safe_float(row.get("indirect_cost_amt"), "indirect_cost_amt"),
+                                _parse_iso_date(row.get("project_start_date")),
+                                _parse_iso_date(row.get("project_end_date")),
+                                _parse_iso_date(row.get("budget_start")),
+                                _parse_iso_date(row.get("budget_end")),
+                                _parse_iso_date(row.get("award_notice_date")),
+                                bool(row["is_active"]) if row.get("is_active") is not None else None,
+                                str(row["subproject_id"]) if row.get("subproject_id") is not None else None,
+                                org.get("dept_type"),
+                                (ic.get("abbreviation") or ic.get("code")) if isinstance(ic, dict) else None,
+                                agency_cls.admin_ic_code,
+                                ic.get("name") if isinstance(ic, dict) else None,
+                                agency_cls.admin_agency_group,
+                                agency_cls.funding_ic_codes,
+                                agency_cls.funding_agency_groups,
+                                agency_cls.has_nih_funding,
+                                agency_cls.has_non_nih_funding,
+                                agency_cls.has_unknown_funding,
+                                agency_cls.agency_scope,
+                                inst_scope,
+                                row.get("project_title"),
+                            )
+                        )
+            else:
+                with pin.open_raw_binary(rel) as bfh:
+                    for raw_line in bfh:
+                        hasher.update(raw_line)
+                        actual_bytes += len(raw_line)
+                        line = raw_line.decode("utf-8")
+                        if not line.strip():
+                            continue
+                        row = _json_loads_strict(line)
+                        gid = str(row.get("generated_internal_id") or row.get("Award ID") or "")
+                        row_uei = _norm_upper(row.get("Recipient UEI"))
+                        uei_ok = row_uei == exp_uei
+                        usa_buffer.append(
+                            (
+                                sid,
+                                slug,
+                                exp_uei,
+                                row_uei,
+                                uei_ok,
+                                gid,
+                                row.get("Award ID"),
+                                row.get("Award Type"),
+                                row.get("Recipient Name"),
+                                _parse_iso_date(row.get("Start Date")),
+                                _parse_iso_date(row.get("End Date")),
+                                _safe_float(row.get("Award Amount"), "Award Amount"),
+                                _safe_float(row.get("Total Outlays"), "Total Outlays"),
+                                row.get("Awarding Agency"),
+                                row.get("Awarding Sub Agency"),
+                                row.get("Description"),
+                            )
+                        )
+
+            if actual_bytes != entry["byte_size"] or hasher.hexdigest() != entry["sha256"]:
+                raise ManifestError(
+                    f"Ingested extract {sid} drifted from verified manifest (expected {entry['byte_size']} bytes / {entry['sha256']}, "
+                    f"read {actual_bytes} bytes / {hasher.hexdigest()})"
+                )
+
     db_path.parent.mkdir(parents=True, exist_ok=True)
     if db_path.exists():
         db_path.unlink()
@@ -334,107 +452,6 @@ def build_warehouse(
         );
         """
     )
-
-    nih_buffer: list[tuple[Any, ...]] = []
-    usa_buffer: list[tuple[Any, ...]] = []
-
-    for entry in manifest["sources"]:
-        path = resolved_raw / entry["relative_path"]
-        slug = entry["institution_slug"]
-        exp_uei = entry["uei"].strip().upper()
-        exp_org = INSTITUTIONS_BY_SLUG[slug].nih_org_name.strip().upper()
-        sid = entry["source_id"]
-
-        if entry["system"] == "NIH RePORTER API v2":
-            with path.open("r", encoding="utf-8") as fh:
-                for line in fh:
-                    if not line.strip():
-                        continue
-                    row = _json_loads_strict(line)
-                    org = row.get("organization") or {}
-                    ic = row.get("agency_ic_admin") or {}
-                    funding_codes, has_uncoded_funding = extract_reporter_funding_codes(
-                        row.get("agency_ic_fundings")
-                    )
-                    agency_cls = classify_reporter_project_year_agency(
-                        ic.get("code") if isinstance(ic, dict) else None,
-                        funding_codes,
-                        has_uncoded_funding_entry=has_uncoded_funding,
-                    )
-                    inst_scope = classify_reporter_instrument_scope(row.get("activity_code"))
-                    row_uei = _norm_upper(org.get("primary_uei"))
-                    row_org_name = org.get("org_name")
-                    row_org_upper = _norm_upper(row_org_name)
-                    uei_ok = (row_uei == exp_uei) and (row_org_upper == exp_org)
-                    nih_buffer.append(
-                        (
-                            sid,
-                            slug,
-                            exp_uei,
-                            row_uei,
-                            row_org_name,
-                            org.get("org_city"),
-                            org.get("org_state"),
-                            uei_ok,
-                            int(row["appl_id"]),
-                            row.get("project_num"),
-                            row.get("core_project_num"),
-                            row.get("activity_code"),
-                            int(row["fiscal_year"]) if row.get("fiscal_year") is not None else None,
-                            _safe_float(row.get("award_amount"), "award_amount"),
-                            _safe_float(row.get("direct_cost_amt"), "direct_cost_amt"),
-                            _safe_float(row.get("indirect_cost_amt"), "indirect_cost_amt"),
-                            _parse_iso_date(row.get("project_start_date")),
-                            _parse_iso_date(row.get("project_end_date")),
-                            _parse_iso_date(row.get("budget_start")),
-                            _parse_iso_date(row.get("budget_end")),
-                            _parse_iso_date(row.get("award_notice_date")),
-                            bool(row["is_active"]) if row.get("is_active") is not None else None,
-                            str(row["subproject_id"]) if row.get("subproject_id") is not None else None,
-                            org.get("dept_type"),
-                            (ic.get("abbreviation") or ic.get("code")) if isinstance(ic, dict) else None,
-                            agency_cls.admin_ic_code,
-                            ic.get("name") if isinstance(ic, dict) else None,
-                            agency_cls.admin_agency_group,
-                            agency_cls.funding_ic_codes,
-                            agency_cls.funding_agency_groups,
-                            agency_cls.has_nih_funding,
-                            agency_cls.has_non_nih_funding,
-                            agency_cls.has_unknown_funding,
-                            agency_cls.agency_scope,
-                            inst_scope,
-                            row.get("project_title"),
-                        )
-                    )
-        else:
-            with path.open("r", encoding="utf-8") as fh:
-                for line in fh:
-                    if not line.strip():
-                        continue
-                    row = _json_loads_strict(line)
-                    gid = str(row.get("generated_internal_id") or row.get("Award ID") or "")
-                    row_uei = _norm_upper(row.get("Recipient UEI"))
-                    uei_ok = row_uei == exp_uei
-                    usa_buffer.append(
-                        (
-                            sid,
-                            slug,
-                            exp_uei,
-                            row_uei,
-                            uei_ok,
-                            gid,
-                            row.get("Award ID"),
-                            row.get("Award Type"),
-                            row.get("Recipient Name"),
-                            _parse_iso_date(row.get("Start Date")),
-                            _parse_iso_date(row.get("End Date")),
-                            _safe_float(row.get("Award Amount"), "Award Amount"),
-                            _safe_float(row.get("Total Outlays"), "Total Outlays"),
-                            row.get("Awarding Agency"),
-                            row.get("Awarding Sub Agency"),
-                            row.get("Description"),
-                        )
-                    )
 
     conn.executemany(
         "INSERT INTO raw_nih_projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
@@ -687,8 +704,10 @@ def build_warehouse(
                 THEN 'NIH Other Transaction agreement (OT-series, outside USASpending grant & cooperative-agreement assistance scope 02-05, F001/F002)'
                 WHEN s.comparison_scope = 'OUT_OF_SCOPE_INSTRUMENT_UNKNOWN'
                 THEN 'Missing or blank RePORTER activity code (ineligible for grant & cooperative-agreement comparison)'
-                WHEN s.comparison_scope = 'OUT_OF_SCOPE_INSTRUMENT_OTHER'
-                THEN 'Non-assistance or unrecognized RePORTER activity code (outside grant & cooperative-agreement assistance series)'
+                WHEN s.comparison_scope = 'OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE'
+                THEN 'Documented NIH non-assistance mechanism (intramural, loan repayment, or interagency; outside grant/coop scope)'
+                WHEN s.comparison_scope = 'OUT_OF_SCOPE_INSTRUMENT_UNRECOGNIZED_REVIEW'
+                THEN 'Unrecognized RePORTER activity code not in versioned NIH activity-code catalog (routed to review; excluded from comparable grant cohort)'
                 WHEN s.comparison_scope = 'OUT_OF_SCOPE_NON_NIH_AGENCY'
                 THEN 'Non-NIH RePORTER agency (outside USASpending NIH awarding-subagency filter)'
                 WHEN s.comparison_scope = 'OUT_OF_SCOPE_MIXED_AGENCY'
@@ -734,6 +753,7 @@ def build_warehouse(
         CREATE TABLE stg_usaspending_awards AS
         WITH base AS (
             SELECT
+                source_id,
                 row_recipient_uei AS recipient_uei,
                 source_institution_slug AS institution_slug,
                 UPPER(TRIM(COALESCE(award_id, ''))) AS fain,
@@ -747,7 +767,10 @@ def build_warehouse(
                 awarding_agency,
                 awarding_sub_agency,
                 description,
-                ROW_NUMBER() OVER (PARTITION BY generated_internal_id ORDER BY source_id) AS gid_rn
+                ROW_NUMBER() OVER (
+                    PARTITION BY generated_internal_id
+                    ORDER BY source_id, award_id, award_amount
+                ) AS gid_rn
             FROM raw_usaspending_awards
             WHERE uei_matches_cohort
         ),
@@ -777,6 +800,44 @@ def build_warehouse(
             END AS award_cohort_period
         FROM dedup_gid
         GROUP BY recipient_uei, institution_slug, fain;
+        """
+    )
+
+    # 6b. Explicit conservation table capturing any conflicting duplicate generated_internal_id or blank-FAIN USASpending rows
+    conn.execute(
+        """
+        CREATE TABLE usaspending_conflicting_or_unkeyed_rows AS
+        WITH base AS (
+            SELECT
+                source_id,
+                source_institution_slug AS institution_slug,
+                row_recipient_uei AS recipient_uei,
+                UPPER(TRIM(COALESCE(award_id, ''))) AS fain,
+                generated_internal_id,
+                award_type,
+                ROUND(COALESCE(award_amount, 0.0), 2) AS award_amount,
+                ROW_NUMBER() OVER (
+                    PARTITION BY generated_internal_id
+                    ORDER BY source_id, award_id, award_amount
+                ) AS gid_rn
+            FROM raw_usaspending_awards
+            WHERE uei_matches_cohort
+        )
+        SELECT
+            source_id,
+            institution_slug,
+            recipient_uei,
+            fain,
+            generated_internal_id,
+            award_type,
+            award_amount,
+            CASE
+                WHEN gid_rn > 1 THEN 'Conflicting duplicate generated_internal_id across or within USASpending extracts'
+                ELSE 'Blank Award ID / FAIN on in-cohort USASpending row'
+            END AS exclusion_reason
+        FROM base
+        WHERE gid_rn > 1 OR fain = ''
+        ORDER BY source_id, generated_internal_id;
         """
     )
 
@@ -952,6 +1013,33 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
         f"raw={raw_nih_cnt} == staged({stg_nih_cnt}) + quarantined({q_nih_cnt}); quarantined parent=${q_nih_parent_usd:,.2f}, diff=${usd_diff:,.2f}",
     )
 
+    # 2b. Raw-to-staged + quarantine + conflicting/unkeyed conservation (USASpending)
+    raw_usa_cnt, raw_usa_usd = conn.execute(
+        "SELECT COUNT(*), ROUND(COALESCE(SUM(COALESCE(award_amount, 0.0)), 0.0), 2) FROM raw_usaspending_awards"
+    ).fetchone()
+    stg_usa_rows, stg_usa_usd = conn.execute(
+        "SELECT COALESCE(SUM(n_usa_award_rows), 0), ROUND(COALESCE(SUM(usa_award_amount), 0.0), 2) FROM stg_usaspending_awards"
+    ).fetchone()
+    q_usa_cnt, q_usa_usd = conn.execute(
+        "SELECT COUNT(*), ROUND(COALESCE(SUM(COALESCE(award_amount, 0.0)), 0.0), 2) FROM quarantine_out_of_cohort_usaspending"
+    ).fetchone()
+    conf_usa_cnt, conf_usa_usd = conn.execute(
+        "SELECT COUNT(*), ROUND(COALESCE(SUM(COALESCE(award_amount, 0.0)), 0.0), 2) FROM usaspending_conflicting_or_unkeyed_rows"
+    ).fetchone()
+    usa_raw_row_ok = raw_usa_cnt == (stg_usa_rows + q_usa_cnt + conf_usa_cnt)
+    usa_raw_usd_diff = abs(
+        round((raw_usa_usd or 0.0) - ((stg_usa_usd or 0.0) + (q_usa_usd or 0.0) + (conf_usa_usd or 0.0)), 2)
+    )
+    check(
+        "usaspending_raw_to_staged_plus_quarantine_conservation",
+        usa_raw_row_ok and usa_raw_usd_diff < 0.01 and conf_usa_cnt == 0,
+        (
+            f"raw={raw_usa_cnt} (${raw_usa_usd:,.2f}) == staged({stg_usa_rows}, ${stg_usa_usd:,.2f}) + "
+            f"quarantined({q_usa_cnt}, ${q_usa_usd:,.2f}) + conflicting/unkeyed({conf_usa_cnt}, ${conf_usa_usd:,.2f}) "
+            f"(diff=${usa_raw_usd_diff:,.2f})"
+        ),
+    )
+
     # 3. Full in-cohort RePORTER parent conservation across ALL staged parent rows (including any unkeyed blank-FAIN rows!)
     stg_all_parent_rows, stg_all_parent_usd = conn.execute(
         "SELECT COUNT(*), ROUND(COALESCE(SUM(COALESCE(award_amount, 0.0)), 0.0), 2) FROM stg_nih_projects WHERE NOT is_subproject"
@@ -1052,17 +1140,15 @@ def run_warehouse_tests(conn: duckdb.DuckDBPyConnection) -> list[SqlTestResult]:
     null_status = conn.execute(
         "SELECT COUNT(*) FROM mart_grant_reconciliation WHERE reconciliation_status IS NULL OR outlay_audit_status IS NULL OR award_cohort_period IS NULL"
     ).fetchone()[0]
+    eligible_codes_sql = ", ".join(f"'{c}'" for c in sorted(NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES))
     leaked_non_grant = conn.execute(
-        """
+        f"""
         SELECT COUNT(*) FROM mart_grant_reconciliation
         WHERE in_nih_reporter
           AND (
             primary_activity_code IS NULL
             OR TRIM(primary_activity_code) = ''
-            OR primary_activity_code = 'UNKNOWN'
-            OR primary_activity_code LIKE 'N%'
-            OR primary_activity_code LIKE 'OT%'
-            OR NOT regexp_matches(primary_activity_code, '^[CDFGKPRSTU][A-Z0-9]{2}$')
+            OR primary_activity_code NOT IN ({eligible_codes_sql})
           )
         """
     ).fetchone()[0]

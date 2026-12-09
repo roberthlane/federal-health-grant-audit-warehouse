@@ -12,6 +12,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 import pandas as pd
 from scipy.stats import spearmanr
 
+from .sources import (
+    NIH_ACTIVITY_CODE_CATALOG_SOURCE,
+    NIH_ACTIVITY_CODE_CATALOG_VERSION,
+)
 from .warehouse import (
     AGED_ZERO_OUTLAY_START_CUTOFF,
     CAREER_DEVELOPMENT_CODES,
@@ -798,10 +802,11 @@ def build_excel_audit_workpaper(
             "=ROUND(B2-C2,2)",
         ]
     )
-    # Control 2 (Row 3)
+    # Control 2 (Row 3) — label derived dynamically from actually observed out-of-scope instrument codes
+    inst_excl_label = excl.get("instrument_exclusion_summary_label") or "None Observed"
     ws_exec.append(
         [
-            "2. Out-of-Scope NIH Instruments (N01/N02 Contracts & OT2) ($)",
+            f"2. Out-of-Scope NIH Instruments ({inst_excl_label}) ($)",
             excl["excluded_instrument_obligations_usd"],
             f'=SUMIF(Quarantine_And_Scope_Excl!A2:A{q_end},"OUT_OF_SCOPE_INSTRUMENT",Quarantine_And_Scope_Excl!H2:H{q_end})',
             "=ROUND(B3-C3,2)",
@@ -1007,8 +1012,78 @@ def export_audit_artifacts(
     contract_usd = round(sum(float(r[4]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_CONTRACT"), 2)
     ot_keys = sum(int(r[2]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_OT")
     ot_usd = round(sum(float(r[4]) for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_OT"), 2)
+    other_inst_keys = sum(
+        int(r[2])
+        for r in scope_by_code
+        if r[1] not in ("OUT_OF_SCOPE_INSTRUMENT_CONTRACT", "OUT_OF_SCOPE_INSTRUMENT_OT")
+    )
+    other_inst_usd = round(
+        sum(
+            float(r[4])
+            for r in scope_by_code
+            if r[1] not in ("OUT_OF_SCOPE_INSTRUMENT_CONTRACT", "OUT_OF_SCOPE_INSTRUMENT_OT")
+        ),
+        2,
+    )
     inst_excl_keys = sum(int(r[2]) for r in scope_by_code)
     inst_excl_usd = round(sum(float(r[4]) for r in scope_by_code), 2)
+
+    observed_contract_codes = sorted({r[0] for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_CONTRACT"})
+    observed_ot_codes = sorted({r[0] for r in scope_by_code if r[1] == "OUT_OF_SCOPE_INSTRUMENT_OT"})
+    observed_other_inst_codes = sorted(
+        {
+            r[0]
+            for r in scope_by_code
+            if r[1] not in ("OUT_OF_SCOPE_INSTRUMENT_CONTRACT", "OUT_OF_SCOPE_INSTRUMENT_OT")
+        }
+    )
+    observed_all_inst_codes = sorted({r[0] for r in scope_by_code})
+
+    # Dynamic instrument-exclusion summary labels derived strictly from observed codes
+    if observed_contract_codes and observed_ot_codes and not observed_other_inst_codes:
+        inst_summary_plain = f"{'/'.join(observed_contract_codes)} Contracts & {'/'.join(observed_ot_codes)}"
+    else:
+        plain_parts: list[str] = []
+        if observed_contract_codes:
+            plain_parts.append(f"{'/'.join(observed_contract_codes)} Contracts")
+        if observed_ot_codes:
+            plain_parts.append(f"{'/'.join(observed_ot_codes)} OT")
+        if observed_other_inst_codes:
+            plain_parts.append(f"Other/Review: {'/'.join(observed_other_inst_codes)}")
+        inst_summary_plain = "; ".join(plain_parts) if plain_parts else "None Observed"
+
+    scope_note_inst_parts: list[str] = []
+    if observed_contract_codes:
+        scope_note_inst_parts.append(f"NIH R&D contracts ({'/'.join(observed_contract_codes)})")
+    if observed_ot_codes:
+        scope_note_inst_parts.append(f"Other Transactions ({'/'.join(observed_ot_codes)})")
+    if observed_other_inst_codes:
+        scope_note_inst_parts.append(
+            f"non-assistance/unrecognized activity codes ({'/'.join(observed_other_inst_codes)})"
+        )
+    scope_note_inst_phrase = (
+        ", ".join(scope_note_inst_parts)
+        if scope_note_inst_parts
+        else "non-grant NIH instruments"
+    )
+    all_inst_codes_phrase = "/".join(observed_all_inst_codes) if observed_all_inst_codes else "none observed"
+
+    md_inst_parts: list[str] = []
+    if contract_keys > 0:
+        c_md = "/".join(f"`{c}`" for c in observed_contract_codes)
+        md_inst_parts.append(f"`{contract_keys}` {c_md} contracts = `${contract_usd:,.2f}`")
+    if ot_keys > 0:
+        ot_md = "/".join(f"`{c}`" for c in observed_ot_codes)
+        md_inst_parts.append(f"`{ot_keys}` {ot_md} Other Transactions = `${ot_usd:,.2f}`")
+    if other_inst_keys > 0:
+        o_md = "/".join(f"`{c}`" for c in observed_other_inst_codes)
+        md_inst_parts.append(
+            f"`{other_inst_keys}` {o_md} non-assistance/unrecognized review = `${other_inst_usd:,.2f}`"
+        )
+    if md_inst_parts:
+        md_inst_breakdown = "; ".join(md_inst_parts) + f"; total `${inst_excl_usd:,.2f}`"
+    else:
+        md_inst_breakdown = "none observed; total `$0.00`"
     non_nih_ag_keys = sum(int(r[1]) for r in scope_by_non_nih_agency)
     non_nih_ag_parent_rows = sum(int(r[2]) for r in scope_by_non_nih_agency)
     non_nih_ag_sub_rows = sum(int(r[3]) for r in scope_by_non_nih_agency)
@@ -1038,9 +1113,9 @@ def export_audit_artifacts(
     exact_close_breakdown = conn.execute(
         """
         SELECT
-            SUM(CASE WHEN award_cohort_period = 'FY2022_PLUS_CLEAN' THEN 1 ELSE 0 END) AS fy22_plus,
-            SUM(CASE WHEN award_cohort_period = 'PRE_FY2022_LEGACY' THEN 1 ELSE 0 END) AS pre_fy22,
-            SUM(CASE WHEN award_cohort_period = 'UNKNOWN_START_DATE' THEN 1 ELSE 0 END) AS unknown_start
+            COALESCE(SUM(CASE WHEN award_cohort_period = 'FY2022_PLUS_CLEAN' THEN 1 ELSE 0 END), 0) AS fy22_plus,
+            COALESCE(SUM(CASE WHEN award_cohort_period = 'PRE_FY2022_LEGACY' THEN 1 ELSE 0 END), 0) AS pre_fy22,
+            COALESCE(SUM(CASE WHEN award_cohort_period = 'UNKNOWN_START_DATE' THEN 1 ELSE 0 END), 0) AS unknown_start
         FROM mart_grant_reconciliation
         WHERE reconciliation_status = 'MATCHED_EXACT_OR_CLOSE'
         """
@@ -1267,8 +1342,8 @@ def export_audit_artifacts(
             "100% real U.S. federal public-domain grant records retrieved directly from NIH RePORTER API v2 (FY 2022–FY 2025) "
             "and USASpending.gov API v2 (HHS/NIH awarding-subagency grants and cooperative agreements across codes 02–05 and "
             "F001/F002 with actions in FY 2022–FY 2025) for 6 major U.S. academic medical centers. Out-of-cohort rows whose "
-            "UEI/organization disagrees with the 6-AMC cohort are quarantined; NIH R&D contracts (N01/N02), Other Transactions "
-            "(OT2), and non-NIH/mixed/unknown-agency RePORTER project-years (AHRQ, CDC, FDA, ATSDR) are disclosed separately "
+            f"UEI/organization disagrees with the 6-AMC cohort are quarantined; {scope_note_inst_phrase}, "
+            "and non-NIH/mixed/unknown-agency RePORTER project-years (AHRQ, CDC, FDA, ATSDR) are disclosed separately "
             "without double counting so the comparison, F&A, and Empirical Bayes cohorts align strictly to NIH."
         ),
         "reproducibility_note": (
@@ -1319,10 +1394,17 @@ def export_audit_artifacts(
                 "Comparable RePORTER scope is defined at project-year grain keeping agency_ic_admin (administering "
                 "agency, closest analog to USASpending's Awarding Sub Agency filter) and agency_ic_fundings (funding "
                 "agencies) distinct. Only project-years both administered and funded exclusively by documented NIH ICs "
-                "(NIH_ADMIN_AND_FUNDED) with grant/cooperative-agreement activity codes enter the comparable NIH ledger; "
-                "NIH contracts/OTs (N01/N02/OT2), non-NIH agencies (AHRQ, CDC, FDA, ATSDR), and any mixed or unknown-agency "
-                "project-years are excluded without double counting and reconciled to $0.00."
+                "(NIH_ADMIN_AND_FUNDED) with activity codes in the versioned NIH grant/cooperative-agreement catalog "
+                f"({NIH_ACTIVITY_CODE_CATALOG_SOURCE}, catalog {NIH_ACTIVITY_CODE_CATALOG_VERSION}) enter the comparable NIH ledger; "
+                f"excluded instruments observed ({all_inst_codes_phrase}), non-NIH agencies (AHRQ, CDC, FDA, ATSDR), "
+                "and any mixed, unknown-agency, or unrecognized-instrument project-years are excluded without double counting and reconciled to $0.00."
             ),
+            "activity_code_catalog_source": NIH_ACTIVITY_CODE_CATALOG_SOURCE,
+            "activity_code_catalog_version": NIH_ACTIVITY_CODE_CATALOG_VERSION,
+            "instrument_exclusion_summary_label": inst_summary_plain,
+            "observed_contract_codes": observed_contract_codes,
+            "observed_ot_codes": observed_ot_codes,
+            "observed_other_instrument_codes": observed_other_inst_codes,
             "full_in_cohort_nih_keys": int(full_nih_keys),
             "full_in_cohort_nih_obligations_usd": float(full_nih_usd),
             "comparable_nih_keys": int(tot[1]),
@@ -1331,6 +1413,8 @@ def export_audit_artifacts(
             "excluded_contract_obligations_usd": contract_usd,
             "excluded_ot_keys": ot_keys,
             "excluded_ot_obligations_usd": ot_usd,
+            "excluded_other_instrument_keys": other_inst_keys,
+            "excluded_other_instrument_obligations_usd": other_inst_usd,
             "excluded_instrument_keys": inst_excl_keys,
             "excluded_instrument_obligations_usd": inst_excl_usd,
             "excluded_non_nih_agency_keys": non_nih_ag_keys,
@@ -1623,7 +1707,7 @@ def export_audit_artifacts(
         "",
         f"- **Data sources:** {summary['warehouse_scale']['pinned_source_files']} SHA-256-pinned official U.S. government API extracts (`NIH RePORTER API v2` + `USASpending.gov API v2`; `17 U.S.C. § 105`; zero synthetic records).",
         f"- **Each source ties to the warehouse at `$0.00` variance.** Cross-source differences are screened for review (`{summary['warehouse_scale']['sql_tests_passed']}/{summary['warehouse_scale']['sql_tests_total']}` automated SQL controls passed).",
-        f"- **Warehouse scale, quarantine & comparison scope (project-year conservation):** `{summary['warehouse_scale']['total_raw_rows']:,}` raw federal rows (`{raw_nih_rows:,}` RePORTER FY 2022–2025 project-years + `{raw_usa_rows:,}` USASpending HHS/NIH grant/coop awards). `{len(q_nih_rows_raw)}` out-of-cohort RePORTER rows (`${q_nih_parent_usd:,.2f}`, UMN Duluth UEI `LPCTM8BS8NF3`) are quarantined with provenance preserved, leaving `{stg_nih_rows:,}` in-cohort RePORTER rows (`${full_nih_usd:,.2f}` across `{full_nih_keys:,}` keys). Two non-overlapping scope exclusions align RePORTER with USASpending's HHS/NIH grant/cooperative-agreement filter: (1) **`{inst_excl_keys}` NIH instrument keys** (`{contract_keys}` `N01`/`N02` contracts = `${contract_usd:,.2f}`; `{ot_keys}` `OT2` Other Transactions = `${ot_usd:,.2f}`; total `${inst_excl_usd:,.2f}`) and (2) **`{non_nih_ag_keys}` non-NIH agency keys** (`{non_nih_ag_parent_rows}` parent project-years totaling `${non_nih_ag_usd:,.2f}` across {agency_summary_bits}; plus `{mixed_unk_keys}` mixed/unknown agency keys = `${mixed_unk_usd:,.2f}`). That yields **`${nih_comp_usd:,.2f}`** in comparable NIH grant/coop parent obligations (`{tot[1]:,}` NIH keys) paired against an independent USASpending tie-out of **`${usa_tot_usd:,.2f}`** (`{stg_usa_rows:,}` keys) across **`{tot[0]:,}` comparable `(UEI, FAIN)` keys** (`${cross_source_diff_usd:,.2f}` reporting-window difference).",
+        f"- **Warehouse scale, quarantine & comparison scope (project-year conservation):** `{summary['warehouse_scale']['total_raw_rows']:,}` raw federal rows (`{raw_nih_rows:,}` RePORTER FY 2022–2025 project-years + `{raw_usa_rows:,}` USASpending HHS/NIH grant/coop awards). `{len(q_nih_rows_raw)}` out-of-cohort RePORTER rows (`${q_nih_parent_usd:,.2f}`, UMN Duluth UEI `LPCTM8BS8NF3`) are quarantined with provenance preserved, leaving `{stg_nih_rows:,}` in-cohort RePORTER rows (`${full_nih_usd:,.2f}` across `{full_nih_keys:,}` keys). Two non-overlapping scope exclusions align RePORTER with USASpending's HHS/NIH grant/cooperative-agreement filter: (1) **`{inst_excl_keys}` NIH instrument keys** ({md_inst_breakdown}) and (2) **`{non_nih_ag_keys}` non-NIH agency keys** (`{non_nih_ag_parent_rows}` parent project-years totaling `${non_nih_ag_usd:,.2f}` across {agency_summary_bits}; plus `{mixed_unk_keys}` mixed/unknown agency keys = `${mixed_unk_usd:,.2f}`). That yields **`${nih_comp_usd:,.2f}`** in comparable NIH grant/coop parent obligations (`{tot[1]:,}` NIH keys) paired against an independent USASpending tie-out of **`${usa_tot_usd:,.2f}`** (`{stg_usa_rows:,}` keys) across **`{tot[0]:,}` comparable `(UEI, FAIN)` keys** (`${cross_source_diff_usd:,.2f}` reporting-window difference).",
         "",
         "## 1. Scope-Aligned Cross-System Screening (USASpending Cumulative vs. Comparable NIH FY22–25)",
         "",
