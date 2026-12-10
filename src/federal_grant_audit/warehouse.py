@@ -230,12 +230,17 @@ def build_warehouse(
     *,
     on_resolved_snapshot: Callable[[ResolvedSnapshot], None] | None = None,
     on_verified_snapshot: Callable[[ResolvedSnapshot, dict[str, Any]], None] | None = None,
+    on_after_raw_fd_open: Callable[[ResolvedSnapshot], None] | None = None,
 ) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any]]:
     """Pin active snapshot once (manifest bytes + raw dir FD), verify SHA-256 manifest, ingest all 12 files from that exact FD, align agency/instrument scope, and materialize marts."""
     nih_buffer: list[tuple[Any, ...]] = []
     usa_buffer: list[tuple[Any, ...]] = []
 
-    with open_pinned_snapshot(raw_dir=raw_dir, manifest_path=manifest_path) as pin:
+    with open_pinned_snapshot(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        on_after_raw_fd_open=on_after_raw_fd_open,
+    ) as pin:
         if on_resolved_snapshot is not None:
             on_resolved_snapshot(pin.snapshot)
         manifest = verify_raw_sources(

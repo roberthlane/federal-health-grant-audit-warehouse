@@ -79,9 +79,12 @@
     ]
   },
   "comparison_scope_exclusions": {
-    "agency_scope_methodology_note": "Comparable RePORTER scope is defined at project-year grain keeping agency_ic_admin (administering agency, closest analog to USASpending's Awarding Sub Agency filter) and agency_ic_fundings (funding agencies) distinct. Only project-years both administered and funded exclusively by documented NIH ICs (NIH_ADMIN_AND_FUNDED) with activity codes in the versioned NIH grant/cooperative-agreement catalog (https://grants.nih.gov/funding/activity-codes, catalog 2026-12-09) enter the comparable NIH ledger; excluded instruments observed (N01/N02/OT2), non-NIH agencies (AHRQ, CDC, FDA, ATSDR), and any mixed, unknown-agency, or unrecognized-instrument project-years are excluded without double counting and reconciled to $0.00.",
+    "agency_scope_methodology_note": "Comparable RePORTER scope is defined at project-year grain keeping agency_ic_admin (administering agency, closest analog to USASpending's Awarding Sub Agency filter) and agency_ic_fundings (funding agencies) distinct. Only project-years both administered and funded exclusively by documented NIH ICs (NIH_ADMIN_AND_FUNDED) with activity codes in the versioned NIH grant/cooperative-agreement catalog (https://grants.nih.gov/funding/activity-codes, catalog 2026-12-10) enter the comparable NIH ledger; excluded instruments observed (N01/N02/OT2), non-NIH agencies (AHRQ, CDC, FDA, ATSDR), and any mixed, unknown-agency, or unrecognized-instrument project-years are excluded without double counting and reconciled to $0.00.",
     "activity_code_catalog_source": "https://grants.nih.gov/funding/activity-codes",
-    "activity_code_catalog_version": "2026-12-09",
+    "activity_code_catalog_version": "2026-12-10",
+    "activity_code_catalog_http_date": "Thu, 10 Dec 2026 00:26:14 GMT",
+    "activity_code_catalog_eligible_count": 226,
+    "activity_code_catalog_coverage_note": "Verified directly against all 258 code detail pages at https://grants.nih.gov/funding/activity-codes (HTTP Date Thu, 10 Dec 2026 00:26:14 GMT): 137 Grant codes + 89 Cooperative Agreements codes = 226 eligible assistance codes (including R16 and all 89 comparable codes observed in the pinned FY22-25 cohort); 6 Loan Repayment Contract codes (L30-L70), OT2/FI2/X01/X02 Other codes, and supplemental R&D contract (N01/N02/N43/N44), OT (OT1/OT3), and intramural/IAA (Z*/Y*) codes are excluded; 22 unspecified/non-HHS catalog codes and genuinely unknown codes (e.g., RZZ) are routed to explicit review.",
     "instrument_exclusion_summary_label": "N01/N02 Contracts & OT2",
     "observed_contract_codes": [
       "N01",

@@ -48,19 +48,26 @@ USASPENDING_ALLOWED_AWARD_TYPES: frozenset[str] = (
 )
 
 # Versioned, source-backed NIH activity-code catalog aligned to USASpending grants & cooperative agreements (02-05, F001/F002).
-# Source: https://grants.nih.gov/funding/activity-codes
+# Source: https://grants.nih.gov/funding/activity-codes (258 individual activity-code detail pages verified directly
+# against each page's "Funding Instrument" field on HTTP Date Thu, 10 Dec 2026 00:26:14 GMT and reconciled against
+# all 92 historical activity codes in the pinned FY22-25 cohort: 89/89 comparable codes in Grant/Cooperative Agreements,
+# plus N01/N02 R&D contracts and OT2 Other Transactions).
 NIH_ACTIVITY_CODE_CATALOG_SOURCE = "https://grants.nih.gov/funding/activity-codes"
-NIH_ACTIVITY_CODE_CATALOG_VERSION = "2026-12-09"
+NIH_ACTIVITY_CODE_CATALOG_VERSION = "2026-12-10"
+NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE = "Thu, 10 Dec 2026 00:26:14 GMT"
+NIH_ACTIVITY_CODE_CATALOG_COVERAGE_NOTE = (
+    "Verified directly against all 258 code detail pages at https://grants.nih.gov/funding/activity-codes "
+    "(HTTP Date Thu, 10 Dec 2026 00:26:14 GMT): 137 Grant codes + 89 Cooperative Agreements codes = 226 eligible "
+    "assistance codes (including R16 and all 89 comparable codes observed in the pinned FY22-25 cohort); 6 Loan "
+    "Repayment Contract codes (L30-L70), OT2/FI2/X01/X02 Other codes, and supplemental R&D contract (N01/N02/N43/N44), "
+    "OT (OT1/OT3), and intramural/IAA (Z*/Y*) codes are excluded; 22 unspecified/non-HHS catalog codes and genuinely "
+    "unknown codes (e.g., RZZ) are routed to explicit review."
+)
 
-# Documented NIH extramural grant and cooperative-agreement assistance activity codes (source-backed catalog).
-# Covers all 89 comparable grant/cooperative-agreement codes observed in the verified FY22-25 cohort plus
-# standard NIH extramural assistance mechanisms across the C, D, F, G, K, P, R, S, T, and U series.
-# Unrecognized codes (e.g., synthetic/malformed "RZZ") are NOT eligible and are routed to explicit review.
-NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
+# All 137 codes whose official NIH detail page lists Funding Instrument = "Grant".
+NIH_GRANT_ACTIVITY_CODES: frozenset[str] = frozenset(
     {
-        # C - Research Construction Programs
         "C06",
-        # D - Institutional Training & Director Programs
         "D43",
         "D71",
         "DP1",
@@ -69,7 +76,7 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "DP4",
         "DP5",
         "DP7",
-        # F - Individual Fellowship Programs
+        "E11",
         "F05",
         "F30",
         "F31",
@@ -78,14 +85,14 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "F37",
         "F38",
         "F99",
-        # G - Resource Programs
+        "FM1",
         "G07",
         "G08",
         "G11",
         "G12",
         "G13",
         "G20",
-        # K - Research Career Programs
+        "G94",
         "K00",
         "K01",
         "K02",
@@ -103,13 +110,16 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "K25",
         "K26",
         "K30",
+        "K32",
         "K38",
         "K43",
         "K76",
         "K99",
+        "KD1",
+        "KL1",
         "KL2",
         "KM1",
-        # P - Research Program Projects and Centers
+        "M01",
         "P01",
         "P20",
         "P2C",
@@ -120,21 +130,24 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "P50",
         "P51",
         "P60",
+        "PF5",
         "PL1",
         "PM1",
         "PN1",
         "PN2",
-        # R - Research Projects
         "R00",
         "R01",
         "R03",
         "R13",
         "R15",
+        "R16",
         "R18",
         "R21",
         "R24",
         "R25",
         "R28",
+        "R2F",
+        "R30",
         "R33",
         "R34",
         "R35",
@@ -156,48 +169,68 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "RC3",
         "RC4",
         "RF1",
+        "RF2",
         "RL1",
         "RL2",
         "RL5",
         "RL9",
         "RM1",
+        "RP1",
         "RS1",
-        # S - Research-Related Programs
         "S06",
         "S07",
         "S10",
         "S11",
+        "S15",
         "S21",
         "S22",
+        "SB0",
+        "SB1",
         "SC1",
         "SC2",
         "SC3",
         "SI2",
-        # T - Institutional Training Programs
+        "T01",
+        "T02",
+        "T09",
         "T14",
         "T15",
         "T32",
         "T34",
         "T35",
-        "T36",
         "T37",
         "T42",
         "T90",
         "TL1",
         "TL4",
         "TU2",
-        # U - Cooperative Agreements
+    }
+)
+
+# All 89 codes whose official NIH detail page lists Funding Instrument = "Cooperative Agreements".
+NIH_COOP_AGREEMENT_ACTIVITY_CODES: frozenset[str] = frozenset(
+    {
         "U01",
         "U09",
         "U10",
+        "U11",
         "U13",
+        "U17",
         "U18",
         "U19",
+        "U1A",
+        "U1Q",
+        "U23",
         "U24",
+        "U27",
         "U2C",
+        "U2F",
         "U2G",
         "U2R",
+        "U30",
+        "U32",
         "U34",
+        "U36",
         "U38",
         "U3R",
         "U41",
@@ -205,13 +238,36 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "U43",
         "U44",
         "U45",
+        "U47",
         "U48",
         "U49",
         "U50",
+        "U51",
+        "U52",
+        "U53",
         "U54",
+        "U55",
         "U56",
+        "U57",
+        "U58",
+        "U59",
         "U60",
+        "U61",
+        "U62",
+        "U65",
+        "U66",
+        "U75",
+        "U79",
+        "U81",
+        "U82",
+        "U83",
+        "U84",
+        "U86",
+        "U87",
+        "U90",
+        "UA1",
         "UA5",
+        "UB1",
         "UC1",
         "UC2",
         "UC3",
@@ -219,8 +275,12 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "UC6",
         "UC7",
         "UD1",
+        "UE1",
+        "UE2",
         "UE5",
         "UF1",
+        "UF2",
+        "UF5",
         "UG1",
         "UG3",
         "UG4",
@@ -229,12 +289,22 @@ NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = frozenset(
         "UH3",
         "UH4",
         "UL1",
+        "UL2",
         "UM1",
         "UM2",
+        "UP1",
         "UP5",
+        "UR8",
+        "US3",
+        "US4",
         "UT1",
         "UT2",
     }
+)
+
+# Combined 226 eligible NIH Grant and Cooperative Agreement assistance codes.
+NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = (
+    NIH_GRANT_ACTIVITY_CODES | NIH_COOP_AGREEMENT_ACTIVITY_CODES
 )
 
 # Documented NIH R&D procurement contract activity codes (outside assistance grants/coops).
@@ -243,9 +313,11 @@ NIH_CONTRACT_ACTIVITY_CODES: frozenset[str] = frozenset({"N01", "N02", "N43", "N
 # Documented NIH Other Transaction (OT) authority activity codes (outside assistance grants/coops).
 NIH_OTHER_TRANSACTION_ACTIVITY_CODES: frozenset[str] = frozenset({"OT1", "OT2", "OT3"})
 
-# Documented NIH non-assistance mechanisms (intramural, loan repayment, interagency agreements, resource access).
+# Documented NIH non-assistance mechanisms (Loan Repayment Contracts L30-L70, Intramural FI2/Z*,
+# Resource Access / Preapplication X01/X02, and Interagency Agreements Y*).
 NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES: frozenset[str] = frozenset(
     {
+        "FI2",
         "L30",
         "L32",
         "L40",

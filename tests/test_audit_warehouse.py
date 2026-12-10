@@ -41,6 +41,9 @@ from federal_grant_audit.sources import (
     FISCAL_YEARS,
     INSTITUTIONS,
     NIH_ACTIVITY_CODE_CATALOG_SOURCE,
+    NIH_COOP_AGREEMENT_ACTIVITY_CODES,
+    NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES,
+    NIH_GRANT_ACTIVITY_CODES,
     NIH_REPORTER_ENDPOINT,
     USASPENDING_COUNT_ENDPOINT,
     USASPENDING_ENDPOINT,
@@ -2225,3 +2228,513 @@ def test_versioned_nih_activity_code_catalog_and_observed_report_labels(tmp_path
     assert "N43 Contracts" in row3_label
     assert "RZZ/UNKNOWN" in row3_label
     assert "N01" not in row3_label and "N02" not in row3_label
+
+
+def _spawn_custom_sigkill_repin(
+    tmp_path: Path,
+    *,
+    tag: str,
+    custom_raw: Path,
+    custom_manifest: Path,
+    new_first_amount: float,
+    new_title: str,
+    kill_step: str,
+) -> subprocess.CompletedProcess[str]:
+    """Spawn an isolated subprocess performing a custom-path re-pin that SIGKILLs itself at `kill_step`."""
+    script = tmp_path / f"sigkill_{tag}_{kill_step}.py"
+    script.write_text(
+        f"""
+import os, signal
+from pathlib import Path
+from federal_grant_audit.hydrate import hydrate_all
+from federal_grant_audit.sources import (
+    INSTITUTIONS,
+    NIH_REPORTER_ENDPOINT,
+    USASPENDING_COUNT_ENDPOINT,
+    USASPENDING_ENDPOINT,
+    USASPENDING_EXPECTED_AGENCY,
+    USASPENDING_EXPECTED_SUB_AGENCY,
+)
+
+inst_by_org = {{i.nih_org_name: i for i in INSTITUTIONS}}
+inst_by_uei = {{i.uei: i for i in INSTITUTIONS}}
+http_date = "Mon, 07 Dec 2026 23:00:00 GMT"
+
+def post_fn(url, payload):
+    if url == USASPENDING_COUNT_ENDPOINT:
+        codes = set(payload["filters"]["award_type_codes"])
+        return {{"results": {{"grants": 1 if codes != {{"02","03","04","05","F001","F002"}} else 2}}}}, http_date
+    if url == NIH_REPORTER_ENDPOINT:
+        fy = payload["criteria"]["fiscal_years"][0]
+        inst = inst_by_org[payload["criteria"]["org_names"][0]]
+        idx = INSTITUTIONS.index(inst) + 1
+        amt = {new_first_amount!r} if (idx == 1 and fy == 2022) else 500000.0
+        title = {new_title!r} if (idx == 1 and fy == 2022) else f"Study {{inst.slug}} FY{{fy}}"
+        return {{"results": [{{
+            "appl_id": idx * 10000 + fy,
+            "core_project_num": f"R01TST{{idx:05d}}",
+            "project_num": f"5R01TST{{idx:05d}}-01",
+            "activity_code": "R01",
+            "fiscal_year": fy,
+            "award_amount": amt,
+            "direct_cost_amt": round(amt * 0.666666, 2),
+            "indirect_cost_amt": round(amt - round(amt * 0.666666, 2), 2),
+            "organization": {{"org_name": inst.nih_org_name, "primary_uei": inst.uei, "dept_type": "MEDICINE"}},
+            "agency_ic_admin": {{"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI"}},
+            "agency_ic_fundings": [{{"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI", "fy": fy, "total_cost": amt}}],
+            "project_title": title,
+        }}], "meta": {{"total": 1}}}}, http_date
+    if url == USASPENDING_ENDPOINT:
+        inst = inst_by_uei[payload["filters"]["recipient_search_text"][0]]
+        idx = INSTITUTIONS.index(inst) + 1
+        start_d = payload["filters"]["time_period"][0]["start_date"]
+        rows = []
+        if start_d == "2021-10-01":
+            rows = [{{"Award ID": f"R01TST{{idx:05d}}", "generated_internal_id": f"ASST_NON_R01TST{{idx:05d}}_075", "Recipient UEI": inst.uei, "Recipient Name": inst.display_name, "Award Type": "PROJECT GRANT (B)", "Awarding Agency": USASPENDING_EXPECTED_AGENCY, "Awarding Sub Agency": USASPENDING_EXPECTED_SUB_AGENCY, "Start Date": "2022-01-01", "End Date": "2026-12-31", "Award Amount": 1000000.0, "Total Outlays": 500000.0}}]
+        elif start_d == "2022-10-01":
+            rows = [{{"Award ID": f"R01DMS{{idx:05d}}", "generated_internal_id": f"ASST_NON_R01DMS{{idx:05d}}_075", "Recipient UEI": inst.uei, "Recipient Name": inst.display_name, "Award Type": "GRANT", "Awarding Agency": USASPENDING_EXPECTED_AGENCY, "Awarding Sub Agency": USASPENDING_EXPECTED_SUB_AGENCY, "Start Date": "2023-01-01", "End Date": "2027-12-31", "Award Amount": 750000.0, "Total Outlays": 250000.0}}]
+        return {{"results": rows, "page_metadata": {{"page": 1, "hasNext": False}}}}, http_date
+    raise AssertionError(url)
+
+def hook(step):
+    if step == {kill_step!r}:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+hydrate_all(
+    raw_dir=Path({str(custom_raw)!r}),
+    manifest_path=Path({str(custom_manifest)!r}),
+    write_manifest=True,
+    post_fn=post_fn,
+    on_promote_step=hook,
+)
+""",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC_ROOT)
+    return subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True)
+
+
+def test_custom_path_post_restore_repin_sigkill_after_current_switch(tmp_path: Path) -> None:
+    """P0 Schedule 1: standalone custom --manifest + missing extracts -> default hydrate restore ->
+    re-pin with changed amount ($500k -> $615k) killed BEFORE and IMMEDIATELY AFTER `current` switch.
+    Fresh verify/build MUST resolve complete Gen A before commit and complete Gen B after commit with zero repair.
+    """
+    # Seed a standalone Gen A ($500,000) manifest copy with NO extracts installed at custom_raw
+    seed_root = tmp_path / "seed_a"
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="RESTORE GEN A", override_first_nih_amount=500000.0)
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_a)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    custom_raw = tmp_path / "restored_extracts"
+    custom_manifest = tmp_path / "alt_meta" / "restored_pin.json"
+    custom_manifest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(seed_snap.manifest_path, custom_manifest)
+    gen_a_sha = json.loads(custom_manifest.read_text(encoding="utf-8"))["sources"][0]["sha256"]
+    assert not custom_raw.exists()
+    assert custom_manifest.is_file() and not custom_manifest.is_symlink()
+
+    # 1. Default hydrate restores matching Gen A extracts; fresh CLI verify passes
+    hydrate_all(raw_dir=custom_raw, manifest_path=custom_manifest, write_manifest=False, post_fn=post_a)
+    assert custom_manifest.is_file() and not custom_manifest.is_symlink()
+    res_restored = _run_fresh_verify_subprocess(custom_raw, custom_manifest)
+    assert res_restored.returncode == 0, res_restored.stderr
+
+    # 2. SIGKILL BEFORE `current` switch during re-pin to Gen B ($615,000) -> fresh reader gets complete Gen A ($500k)
+    k_before = _spawn_custom_sigkill_repin(
+        tmp_path,
+        tag="post_restore",
+        custom_raw=custom_raw,
+        custom_manifest=custom_manifest,
+        new_first_amount=615000.0,
+        new_title="RESTORE REPIN GEN B",
+        kill_step="before_activation_switch",
+    )
+    assert k_before.returncode == -signal.SIGKILL
+    res_before = _run_fresh_verify_subprocess(custom_raw, custom_manifest)
+    assert res_before.returncode == 0, res_before.stderr
+    conn_a, man_a_seen = build_warehouse(raw_dir=custom_raw, manifest_path=custom_manifest, db_path=tmp_path / "post_restore_a.duckdb")
+    try:
+        assert man_a_seen["sources"][0]["sha256"] == gen_a_sha
+        amt_a = conn_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_a.close()
+
+    # 3. SIGKILL IMMEDIATELY AFTER `current` switch (before compatibility path updates) -> fresh reader gets complete Gen B ($615k)!
+    # Re-create the exact post-restore starting state (standalone manifest + symlinked raw) to exercise the exact transition!
+    custom_raw2 = tmp_path / "restored_extracts_2"
+    custom_manifest2 = tmp_path / "alt_meta2" / "restored_pin_2.json"
+    custom_manifest2.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(seed_snap.manifest_path, custom_manifest2)
+    hydrate_all(raw_dir=custom_raw2, manifest_path=custom_manifest2, write_manifest=False, post_fn=post_a)
+    assert custom_manifest2.is_file() and not custom_manifest2.is_symlink()
+
+    k_after = _spawn_custom_sigkill_repin(
+        tmp_path,
+        tag="post_restore_2",
+        custom_raw=custom_raw2,
+        custom_manifest=custom_manifest2,
+        new_first_amount=615000.0,
+        new_title="RESTORE REPIN GEN B",
+        kill_step="after_current_switch",
+    )
+    assert k_after.returncode == -signal.SIGKILL
+
+    # Fresh verify AND fresh build_warehouse MUST immediately succeed with complete Gen B ($615,000), zero repair needed!
+    res_after = _run_fresh_verify_subprocess(custom_raw2, custom_manifest2)
+    assert res_after.returncode == 0, res_after.stderr
+    conn_b, man_b_seen = build_warehouse(raw_dir=custom_raw2, manifest_path=custom_manifest2, db_path=tmp_path / "post_restore_b.duckdb")
+    try:
+        assert man_b_seen["sources"][0]["sha256"] != gen_a_sha
+        amt_b = conn_b.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_b) == 615000.0
+    finally:
+        conn_b.close()
+
+    # Unrelated missing alternate manifest MUST still fail closed
+    res_missing = _run_fresh_verify_subprocess(custom_raw2, tmp_path / "alt_meta2" / "unrelated_missing.json")
+    assert res_missing.returncode != 0
+    assert "Manifest not found" in (res_missing.stderr + res_missing.stdout)
+
+
+def test_custom_path_standalone_legacy_raw_rename_sigkill_stays_verifiable(tmp_path: Path) -> None:
+    """P0 Schedule 2: standalone custom raw directory + manifest -> SIGKILL right after legacy raw dir
+    is renamed and BEFORE replacement symlink is created. Both a paused reader on Gen A AND a fresh CLI
+    verify/build MUST resolve complete Gen A ($500k) without another hydrate to repair; missing unrelated
+    alternate manifest still fails closed; completing the re-pin exposes Gen B ($640k).
+    """
+    seed_root = tmp_path / "seed_standalone"
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="STANDALONE A", override_first_nih_amount=500000.0)
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_a)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    custom_raw = tmp_path / "standalone_raw_dir"
+    custom_manifest = tmp_path / "standalone_meta" / "standalone_pin.json"
+    custom_manifest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(seed_snap.raw_dir, custom_raw)
+    shutil.copy2(seed_snap.manifest_path, custom_manifest)
+    assert custom_raw.is_dir() and not custom_raw.is_symlink()
+    assert custom_manifest.is_file() and not custom_manifest.is_symlink()
+    gen_a_sha = json.loads(custom_manifest.read_text(encoding="utf-8"))["sources"][0]["sha256"]
+    assert _run_fresh_verify_subprocess(custom_raw, custom_manifest).returncode == 0
+
+    # Start a reader already pinned to Gen A (paused after verification) to prove it finishes with Gen A!
+    reader_verified = threading.Event()
+    release_reader = threading.Event()
+    reader_out: dict[str, object] = {}
+
+    def run_pinned_reader() -> None:
+        try:
+            def hook(snap, m_seen) -> None:
+                reader_out["verified_sha"] = m_seen["sources"][0]["sha256"]
+                reader_verified.set()
+                assert release_reader.wait(timeout=15.0)
+
+            conn, m_ret = build_warehouse(
+                raw_dir=custom_raw,
+                manifest_path=custom_manifest,
+                db_path=tmp_path / "standalone_paused_a.duckdb",
+                on_verified_snapshot=hook,
+            )
+            try:
+                amt = conn.execute(
+                    "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+                ).fetchone()[0]
+                reader_out["returned_sha"] = m_ret["sources"][0]["sha256"]
+                reader_out["amt"] = float(amt)
+            finally:
+                conn.close()
+        except BaseException as exc:  # pragma: no cover
+            reader_out["error"] = exc
+
+    tr = threading.Thread(target=run_pinned_reader)
+    tr.start()
+    assert reader_verified.wait(timeout=10.0)
+
+    # SIGKILL right after legacy custom_raw directory is renamed and BEFORE replacement symlink is created!
+    k_rename = _spawn_custom_sigkill_repin(
+        tmp_path,
+        tag="standalone_rename",
+        custom_raw=custom_raw,
+        custom_manifest=custom_manifest,
+        new_first_amount=640000.0,
+        new_title="STANDALONE B",
+        kill_step="after_retire_legacy_raw",
+    )
+    assert k_rename.returncode == -signal.SIGKILL
+    # Confirm we hit the EXACT filesystem boundary: custom_raw path does not exist on disk!
+    assert not custom_raw.exists() and not custom_raw.is_symlink()
+
+    # 1. Paused reader already pinned to Gen A MUST still finish cleanly with Gen A ($500,000)!
+    release_reader.set()
+    tr.join(timeout=15.0)
+    assert "error" not in reader_out, f"Pinned reader failed: {reader_out.get('error')}"
+    assert reader_out["returned_sha"] == gen_a_sha
+    assert reader_out["amt"] == 500000.0
+
+    # 2. Fresh CLI verify AND fresh build_warehouse MUST immediately resolve complete Gen A ($500,000) with ZERO repair!
+    res_fresh = _run_fresh_verify_subprocess(custom_raw, custom_manifest)
+    assert res_fresh.returncode == 0, res_fresh.stderr
+    conn_fresh_a, man_fresh_a = build_warehouse(
+        raw_dir=custom_raw,
+        manifest_path=custom_manifest,
+        db_path=tmp_path / "standalone_fresh_a.duckdb",
+    )
+    try:
+        assert man_fresh_a["sources"][0]["sha256"] == gen_a_sha
+        amt_a = conn_fresh_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_fresh_a.close()
+
+    # 3. Missing unrelated alternate manifest still fails closed
+    res_missing = _run_fresh_verify_subprocess(custom_raw, tmp_path / "standalone_meta" / "missing_other.json")
+    assert res_missing.returncode != 0
+    assert "Manifest not found" in (res_missing.stderr + res_missing.stdout)
+
+    # 4. Completing the re-pin to Gen B ($640,000) repairs compatibility symlink and exposes complete Gen B
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="STANDALONE B", override_first_nih_amount=640000.0)
+    man_b = hydrate_all(raw_dir=custom_raw, manifest_path=custom_manifest, write_manifest=True, post_fn=post_b)
+    assert custom_raw.is_symlink()
+    assert _run_fresh_verify_subprocess(custom_raw, custom_manifest).returncode == 0
+    conn_b, man_b_seen = build_warehouse(raw_dir=custom_raw, manifest_path=custom_manifest, db_path=tmp_path / "standalone_b.duckdb")
+    try:
+        assert man_b_seen["sources"][0]["sha256"] == man_b["sources"][0]["sha256"]
+        assert man_b_seen["sources"][0]["sha256"] != gen_a_sha
+        amt_b = conn_b.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_b) == 640000.0
+    finally:
+        conn_b.close()
+
+
+def test_first_canonical_migration_reader_paused_between_raw_fd_and_manifest_read(tmp_path: Path) -> None:
+    """P1-1 regression: on a valid legacy canonical layout with NO snapshots/current, pause readers AFTER
+    opening legacy raw_dir_fd and BEFORE reading manifest bytes; complete first canonical re-pin A ($500k) ->
+    B ($575k); resume readers. Both verify and build_warehouse MUST detect the transition, retry coherently,
+    and complete with matching Gen B manifest and $575k extract data (zero verification failure).
+    """
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    prov_path = data_dir / "PROVENANCE.md"
+    snapshots_dir = data_dir / SNAPSHOTS_DIR_NAME
+
+    seed_root = tmp_path / "seed_legacy_p1"
+    hydrate_all(
+        raw_dir=seed_root / "raw",
+        manifest_path=seed_root / "source_manifest.json",
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(mutate_first_nih_title="LEGACY P1 A", override_first_nih_amount=500000.0),
+    )
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+    shutil.copytree(seed_snap.raw_dir, raw_dir)
+    shutil.copy2(seed_snap.manifest_path, manifest_path)
+    shutil.copy2(seed_snap.provenance_path, prov_path)
+    assert raw_dir.is_dir() and not raw_dir.is_symlink()
+    assert not snapshots_dir.exists()
+    gen_a_sha = json.loads(manifest_path.read_text(encoding="utf-8"))["sources"][0]["sha256"]
+
+    verify_fd_opened = threading.Event()
+    build_fd_opened = threading.Event()
+    release_readers = threading.Event()
+    outcomes: dict[str, object] = {}
+
+    def paused_verify() -> None:
+        try:
+            def hook(snap) -> None:
+                outcomes["verify_initial_gen"] = snap.generation_id
+                verify_fd_opened.set()
+                assert release_readers.wait(timeout=15.0)
+
+            m = verify_raw_sources(raw_dir=raw_dir, manifest_path=manifest_path, on_after_raw_fd_open=hook)
+            outcomes["verify_sha"] = m["sources"][0]["sha256"]
+        except BaseException as exc:  # pragma: no cover
+            outcomes["verify_err"] = exc
+
+    def paused_build() -> None:
+        try:
+            def hook(snap) -> None:
+                outcomes["build_initial_gen"] = snap.generation_id
+                build_fd_opened.set()
+                assert release_readers.wait(timeout=15.0)
+
+            conn, m = build_warehouse(
+                raw_dir=raw_dir,
+                manifest_path=manifest_path,
+                db_path=tmp_path / "p1_retry_build.duckdb",
+                on_after_raw_fd_open=hook,
+            )
+            try:
+                amt = conn.execute(
+                    "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+                ).fetchone()[0]
+                tot = conn.execute(
+                    "SELECT ROUND(SUM(nih_fy22_25_award_amount), 2) FROM mart_grant_reconciliation"
+                ).fetchone()[0]
+                outcomes["build_sha"] = m["sources"][0]["sha256"]
+                outcomes["build_amt"] = float(amt)
+                outcomes["build_tot"] = float(tot)
+            finally:
+                conn.close()
+        except BaseException as exc:  # pragma: no cover
+            outcomes["build_err"] = exc
+
+    tv = threading.Thread(target=paused_verify)
+    tb = threading.Thread(target=paused_build)
+    tv.start()
+    tb.start()
+    assert verify_fd_opened.wait(timeout=10.0)
+    assert build_fd_opened.wait(timeout=10.0)
+    assert outcomes["verify_initial_gen"] is None
+    assert outcomes["build_initial_gen"] is None
+
+    # Complete first canonical re-pin A ($500,000) -> B ($575,000) while BOTH readers hold legacy raw_dir_fd
+    man_b = hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(mutate_first_nih_title="CANONICAL P1 B", override_first_nih_amount=575000.0),
+    )
+    gen_b_sha = man_b["sources"][0]["sha256"]
+    assert gen_b_sha != gen_a_sha
+
+    # Release readers -> BOTH must detect transition, retry coherently, and match Gen B ($575,000)!
+    release_readers.set()
+    tv.join(timeout=15.0)
+    tb.join(timeout=15.0)
+    assert "verify_err" not in outcomes, f"Paused verify failed: {outcomes.get('verify_err')}"
+    assert "build_err" not in outcomes, f"Paused build failed: {outcomes.get('build_err')}"
+    assert outcomes["verify_sha"] == gen_b_sha
+    assert outcomes["build_sha"] == gen_b_sha
+    assert outcomes["build_amt"] == 575000.0
+    assert outcomes["build_tot"] == 12075000.0
+
+    # Fresh build also sees Gen B ($575,000)
+    conn_fresh, m_fresh = build_warehouse(raw_dir=raw_dir, manifest_path=manifest_path, db_path=tmp_path / "p1_fresh.duckdb")
+    try:
+        assert m_fresh["sources"][0]["sha256"] == gen_b_sha
+        amt_f = conn_fresh.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_f) == 575000.0
+    finally:
+        conn_fresh.close()
+
+
+def test_r16_grant_reaches_comparable_cohort_and_catalog_coverage(tmp_path: Path) -> None:
+    """P1-2 regression: full source-backed NIH catalog (226 Grant/Cooperative Agreement codes verified against
+    grants.nih.gov/funding/activity-codes) admits NIH-funded R16 ($500,000) into the comparable cohort while
+    keeping RZZ in unrecognized review and N43/FI2 excluded.
+    """
+    assert len(NIH_GRANT_ACTIVITY_CODES) == 137
+    assert len(NIH_COOP_AGREEMENT_ACTIVITY_CODES) == 89
+    assert len(NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES) == 226
+    assert "R16" in NIH_GRANT_ACTIVITY_CODES
+    assert "RZZ" not in NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES
+    assert classify_reporter_instrument_scope("R16") == "COMPARABLE_GRANT_OR_COOP_INSTRUMENT"
+    assert classify_reporter_instrument_scope("FI2") == "OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE"
+    assert classify_reporter_instrument_scope("RZZ") == "OUT_OF_SCOPE_INSTRUMENT_UNRECOGNIZED_REVIEW"
+
+    ucsf = [i for i in INSTITUTIONS if i.slug == "ucsf"][0]
+    extra_rows = [
+        {
+            "appl_id": 930001,
+            "core_project_num": "R16GM150001",
+            "project_num": "1R16GM150001-01",
+            "activity_code": "R16",
+            "fiscal_year": 2022,
+            "award_amount": 500000.0,
+            "direct_cost_amt": 350000.0,
+            "indirect_cost_amt": 150000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "GM", "abbreviation": "NIGMS", "name": "NIGMS"},
+            "agency_ic_fundings": [{"code": "GM", "abbreviation": "NIGMS", "name": "NIGMS", "fy": 2022, "total_cost": 500000.0}],
+            "project_title": "NIH Support for Research Excellence (SuRE) R16 Grant",
+        },
+        {
+            "appl_id": 930002,
+            "core_project_num": "RZZUNK00002",
+            "project_num": "1RZZUNK00002-01",
+            "activity_code": "RZZ",
+            "fiscal_year": 2022,
+            "award_amount": 333000.0,
+            "direct_cost_amt": 222000.0,
+            "indirect_cost_amt": 111000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI"},
+            "agency_ic_fundings": [{"code": "HL", "abbreviation": "NHLBI", "name": "NHLBI", "fy": 2022, "total_cost": 333000.0}],
+            "project_title": "Genuinely Unrecognized RZZ Code",
+        },
+        {
+            "appl_id": 930003,
+            "core_project_num": "75N43022C09",
+            "project_num": "75N43022C09-01",
+            "activity_code": "N43",
+            "fiscal_year": 2022,
+            "award_amount": 420000.0,
+            "direct_cost_amt": 300000.0,
+            "indirect_cost_amt": 120000.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "AI", "abbreviation": "NIAID", "name": "NIAID"},
+            "agency_ic_fundings": [{"code": "AI", "abbreviation": "NIAID", "name": "NIAID", "fy": 2022, "total_cost": 420000.0}],
+            "project_title": "SBIR N43 Contract",
+        },
+        {
+            "appl_id": 930004,
+            "core_project_num": "FI2INT00001",
+            "project_num": "1FI2INT00001-01",
+            "activity_code": "FI2",
+            "fiscal_year": 2022,
+            "award_amount": 100000.0,
+            "direct_cost_amt": 100000.0,
+            "indirect_cost_amt": 0.0,
+            "organization": {"org_name": ucsf.nih_org_name, "primary_uei": ucsf.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "GM", "abbreviation": "NIGMS", "name": "NIGMS"},
+            "agency_ic_fundings": [{"code": "GM", "abbreviation": "NIGMS", "name": "NIGMS", "fy": 2022, "total_cost": 100000.0}],
+            "project_title": "Intramural FI2 Other Mechanism",
+        },
+    ]
+    raw_dir = tmp_path / "r16_pipe" / "raw"
+    manifest_path = tmp_path / "r16_pipe" / "source_manifest.json"
+    art_dir = tmp_path / "r16_pipe" / "artifacts"
+    db_path = tmp_path / "r16_pipe" / "r16.duckdb"
+    hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(extra_nih_rows_by_slug={"ucsf": extra_rows}),
+    )
+    summary = run_pipeline(raw_dir=raw_dir, manifest_path=manifest_path, db_path=db_path, artifacts_dir=art_dir)
+    assert summary["warehouse_scale"]["sql_tests_passed"] == summary["warehouse_scale"]["sql_tests_total"] == 13
+
+    # R16 ($500,000) MUST enter the comparable NIH cohort ($12,000,000 baseline + $500,000 = $12,500,000; 7 comparable NIH keys)!
+    assert summary["reconciliation_totals"]["comparable_nih_keys"] == 7
+    assert summary["reconciliation_totals"]["nih_fy22_25_obligations_usd"] == 12500000.0
+    excl = summary["comparison_scope_exclusions"]
+    assert excl["activity_code_catalog_eligible_count"] == 226
+    assert excl["observed_contract_codes"] == ["N43"]
+    assert excl["observed_other_instrument_codes"] == ["FI2", "RZZ"]
+    assert excl["excluded_instrument_keys"] == 3
+    assert excl["excluded_instrument_obligations_usd"] == 853000.0
+
+    # Verify directly in DuckDB that R16GM150001 is in mart_grant_reconciliation and NOT in exclusions
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        r16_row = conn.execute(
+            "SELECT primary_activity_code, nih_fy22_25_award_amount FROM mart_grant_reconciliation WHERE fain = 'R16GM150001'"
+        ).fetchone()
+        assert r16_row == ("R16", 500000.0)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM nih_out_of_comparison_scope_awards WHERE fain = 'R16GM150001'"
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()

@@ -301,10 +301,13 @@ def resolve_active_snapshot(
     if not _is_canonical_snapshot_layout(raw_abs, manifest_abs):
         custom_store = _custom_snapshot_store_dir(raw_abs, manifest_abs)
         custom_current = custom_store / CURRENT_LINK_NAME
-        if (
-            custom_current.is_symlink()
-            and _link_targets_path(raw_abs, custom_current / "raw")
-            and _link_targets_path(manifest_abs, custom_current / "source_manifest.json")
+        # Resolve the pair-scoped commit pointer whenever `current` exists and `manifest_abs` links through it.
+        # Because writers ALWAYS wire `manifest_abs -> current/source_manifest.json` BEFORE moving legacy raw_abs
+        # aside and BEFORE switching `current` to a new generation, a fresh reader always sees a complete committed
+        # generation even if SIGKILL struck after retiring legacy raw_abs or right after flipping `current`, while
+        # missing or unrelated alternate manifests never match and still fail closed.
+        if custom_current.is_symlink() and _link_targets_path(
+            manifest_abs, custom_current / "source_manifest.json"
         ):
             custom_store_resolved = custom_store.resolve()
             try:
@@ -338,35 +341,88 @@ def open_pinned_snapshot(
     manifest_path: Path = DEFAULT_MANIFEST,
     *,
     _already_resolved: bool = False,
+    on_after_raw_fd_open: Callable[[ResolvedSnapshot], None] | None = None,
 ) -> Iterator[PinnedSnapshot]:
-    """Resolve the active snapshot ONCE and pin its manifest bytes + raw directory FD for the reader's entire lifetime."""
-    if _already_resolved:
-        manifest_res = Path(manifest_path).resolve()
-        snap = ResolvedSnapshot(
-            raw_dir=Path(raw_dir).resolve(),
-            manifest_path=manifest_res,
-            provenance_path=_custom_provenance_path(manifest_res),
-            generation_id=None,
-            snapshots_dir=None,
-        )
-    else:
-        snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
+    """Resolve the active snapshot ONCE and pin its manifest bytes + raw directory FD coherently for the reader's entire lifetime.
 
+    When acquiring from a pre-migration legacy layout (`generation_id is None`), detects any concurrent
+    migration or manifest/raw-inode transition between opening `raw_dir_fd` and reading `manifest_bytes`
+    and retries acquisition cleanly against the newly committed immutable generation.
+    """
     manifest_bytes: bytes | None = None
     raw_dir_fd: int | None = None
+    snap: ResolvedSnapshot | None = None
     try:
-        # Open the raw directory inode FIRST while reading manifest bytes so legacy-to-canonical migration
-        # moving legacy `raw/` aside never redirects this reader to a newer generation's symlink.
-        if snap.raw_dir.is_dir():
-            try:
-                raw_dir_fd = os.open(str(snap.raw_dir), os.O_RDONLY | os.O_DIRECTORY)
-            except OSError:
-                raw_dir_fd = None
-        if snap.manifest_path.is_file():
-            try:
-                manifest_bytes = snap.manifest_path.read_bytes()
-            except OSError:
-                manifest_bytes = None
+        for attempt in range(4):
+            if _already_resolved:
+                manifest_res = Path(manifest_path).resolve()
+                snap = ResolvedSnapshot(
+                    raw_dir=Path(raw_dir).resolve(),
+                    manifest_path=manifest_res,
+                    provenance_path=_custom_provenance_path(manifest_res),
+                    generation_id=None,
+                    snapshots_dir=None,
+                )
+            else:
+                snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
+
+            manifest_stat_before: tuple[int, int, int, int] | None = None
+            if not _already_resolved and snap.generation_id is None:
+                try:
+                    st_m = os.stat(str(snap.manifest_path))
+                    manifest_stat_before = (st_m.st_dev, st_m.st_ino, st_m.st_mtime_ns, st_m.st_size)
+                except OSError:
+                    manifest_stat_before = None
+
+            raw_dir_fd = None
+            manifest_bytes = None
+            if snap.raw_dir.is_dir():
+                try:
+                    raw_dir_fd = os.open(str(snap.raw_dir), os.O_RDONLY | os.O_DIRECTORY)
+                except OSError:
+                    raw_dir_fd = None
+
+            if on_after_raw_fd_open is not None and attempt == 0:
+                on_after_raw_fd_open(snap)
+
+            if snap.manifest_path.is_file():
+                try:
+                    manifest_bytes = snap.manifest_path.read_bytes()
+                except OSError:
+                    manifest_bytes = None
+
+            if _already_resolved or snap.generation_id is not None:
+                break
+
+            # Coherence check for pre-migration direct/legacy paths: did a first migration commit or
+            # did the raw directory inode / manifest file change while we were acquiring the pair?
+            recheck_snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
+            raw_changed = False
+            if raw_dir_fd is not None:
+                try:
+                    fd_st = os.fstat(raw_dir_fd)
+                    cur_st = os.stat(str(snap.raw_dir))
+                    if (fd_st.st_dev, fd_st.st_ino) != (cur_st.st_dev, cur_st.st_ino):
+                        raw_changed = True
+                except OSError:
+                    raw_changed = True
+            manifest_changed = False
+            if manifest_stat_before is not None:
+                try:
+                    st_m2 = os.stat(str(snap.manifest_path))
+                    if (st_m2.st_dev, st_m2.st_ino, st_m2.st_mtime_ns, st_m2.st_size) != manifest_stat_before:
+                        manifest_changed = True
+                except OSError:
+                    manifest_changed = True
+
+            if recheck_snap.generation_id is not None or raw_changed or manifest_changed:
+                if raw_dir_fd is not None:
+                    os.close(raw_dir_fd)
+                    raw_dir_fd = None
+                continue
+            break
+
+        assert snap is not None
         pin = PinnedSnapshot(snapshot=snap, manifest_bytes=manifest_bytes, raw_dir_fd=raw_dir_fd)
         raw_dir_fd = None  # ownership transferred to PinnedSnapshot
         try:
@@ -1378,6 +1434,8 @@ def _publish_explicit_paths_locked(
             # Place on same parent filesystem as src_dir if custom_store is on another mount; fall back cleanly.
             retired = src_dir.parent / f".retired_legacy_{src_dir.name}_{os.getpid()}_{time.time_ns()}"
             os.replace(src_dir, retired)
+            if on_promote_step:
+                on_promote_step("after_retire_legacy_raw")
             try:
                 _atomic_symlink_replace(link_target, src_dir)
             except BaseException:
@@ -1385,19 +1443,36 @@ def _publish_explicit_paths_locked(
                     os.replace(retired, src_dir)
                 raise
 
-    # 1. If migrating from an existing verified standalone custom snapshot (no current_link yet),
-    #    seed it as Gen 0 and wire raw/manifest/provenance through `current_link` BEFORE switching to Gen B.
-    if write_manifest and not current_link.is_symlink() and raw_abs.exists() and manifest_abs.exists():
-        seeded = _seed_legacy_generation_if_needed(
-            raw_dir=raw_abs,
-            manifest_path=manifest_abs,
-            prov_path=prov_abs,
-            snapshots_dir=custom_store,
-        )
-        if seeded is not None:
-            _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
-            _atomic_symlink_replace(rel_prov_to_current, prov_abs)
-            _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
+    # 1. Ensure ANY previously valid custom snapshot (standalone dir+manifest OR previously default-restored
+    #    pair where raw_abs already linked through current_link while manifest_abs stayed a standalone file)
+    #    has manifest_abs, prov_abs, and raw_abs wired through `current_link` BEFORE switching `current_link` to Gen B!
+    if write_manifest:
+        if not current_link.is_symlink() and raw_abs.exists() and manifest_abs.exists():
+            seeded = _seed_legacy_generation_if_needed(
+                raw_dir=raw_abs,
+                manifest_path=manifest_abs,
+                prov_path=prov_abs,
+                snapshots_dir=custom_store,
+            )
+            if seeded is not None:
+                # Wire manifest_abs FIRST so resolve_active_snapshot resolves `current_link` atomically
+                # even if SIGKILL strikes immediately after retiring legacy raw_abs!
+                _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
+                _atomic_symlink_replace(rel_prov_to_current, prov_abs)
+                _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
+        elif current_link.is_symlink():
+            # E.g. after a default restore (`write_manifest=False`), `current_link` already points to verified Gen A
+            # and `raw_abs` points through `current_link/raw`, while `manifest_abs` was left as a standalone file.
+            # Wire `manifest_abs` & `prov_abs` (and repair `raw_abs` if missing from a prior crash) BEFORE flipping `current_link`!
+            active_gen = current_link.resolve(strict=True)
+            active_man = active_gen / "source_manifest.json"
+            if manifest_abs.is_file() and not _link_targets_path(manifest_abs, current_link / "source_manifest.json"):
+                if active_man.is_file() and manifest_abs.read_bytes() == active_man.read_bytes():
+                    _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
+                    if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
+                        _atomic_symlink_replace(rel_prov_to_current, prov_abs)
+            if _link_targets_path(manifest_abs, current_link / "source_manifest.json"):
+                _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
 
     # 2. Materialize & verify the complete immutable candidate generation inside custom_store
     cand_stage = Path(tempfile.mkdtemp(prefix=".stage_custom_", dir=custom_store))
@@ -1431,11 +1506,16 @@ def _publish_explicit_paths_locked(
             on_promote_step("before_activation_switch")
 
         # 3. ONE durable atomic commit point: switch `current_link` to the verified generation!
-        #    When raw_abs & manifest_abs already point through `current_link` (every re-pin after initial),
-        #    extracts, manifest, and provenance switch simultaneously in this single POSIX rename(2).
+        #    When raw_abs & manifest_abs already point through `current_link` (every re-pin from any
+        #    previously valid snapshot, including post-restore and post-standalone-seed), extracts,
+        #    manifest, and provenance switch simultaneously in this single POSIX rename(2).
         _atomic_symlink_replace(gen_id, current_link)
 
-        # Wire caller-requested explicit paths through `current_link` on initial creation (idempotent on re-pins).
+        if on_promote_step:
+            on_promote_step("after_current_switch")
+
+        # Wire caller-requested explicit paths through `current_link` on brand-new creation or default restore
+        # (idempotent no-op when already wired above before the switch).
         _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
         if write_manifest:
             if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
@@ -1790,6 +1870,7 @@ def verify_raw_sources(
     manifest_path: Path = DEFAULT_MANIFEST,
     *,
     on_resolved_snapshot: Callable[[ResolvedSnapshot], None] | None = None,
+    on_after_raw_fd_open: Callable[[ResolvedSnapshot], None] | None = None,
     _already_resolved: bool = False,
     _pinned_snapshot: PinnedSnapshot | None = None,
 ) -> dict[str, Any]:
@@ -1802,6 +1883,7 @@ def verify_raw_sources(
         raw_dir=raw_dir,
         manifest_path=manifest_path,
         _already_resolved=_already_resolved,
+        on_after_raw_fd_open=on_after_raw_fd_open,
     ) as pin:
         if on_resolved_snapshot is not None:
             on_resolved_snapshot(pin.snapshot)

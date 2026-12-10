@@ -13,8 +13,11 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 from .sources import (
+    NIH_ACTIVITY_CODE_CATALOG_COVERAGE_NOTE,
+    NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE,
     NIH_ACTIVITY_CODE_CATALOG_SOURCE,
     NIH_ACTIVITY_CODE_CATALOG_VERSION,
+    NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES,
 )
 from .warehouse import (
     AGED_ZERO_OUTLAY_START_CUTOFF,
@@ -1401,6 +1404,9 @@ def export_audit_artifacts(
             ),
             "activity_code_catalog_source": NIH_ACTIVITY_CODE_CATALOG_SOURCE,
             "activity_code_catalog_version": NIH_ACTIVITY_CODE_CATALOG_VERSION,
+            "activity_code_catalog_http_date": NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE,
+            "activity_code_catalog_eligible_count": len(NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES),
+            "activity_code_catalog_coverage_note": NIH_ACTIVITY_CODE_CATALOG_COVERAGE_NOTE,
             "instrument_exclusion_summary_label": inst_summary_plain,
             "observed_contract_codes": observed_contract_codes,
             "observed_ot_codes": observed_ot_codes,
