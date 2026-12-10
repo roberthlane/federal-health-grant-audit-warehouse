@@ -346,8 +346,9 @@ def _resolve_existing_custom_store_for_pair(raw_dir: Path, manifest_path: Path) 
             if _store_accepts_pair(entry_norm, allow_unowned=False):
                 return entry_norm
 
-    # 4. Pre-upgrade `f44f65f` store without `owner.json` invoked via real path (or alternate symlink alias):
-    #    4a. Both `manifest_abs` and `raw_abs` link through the exact same `.snapshots_*` store in `manifest_abs.parent`.
+    # 4. Pre-upgrade `f44f65f` bound store without `owner.json` invoked via real path (or alternate symlink alias):
+    #    require FULL-PAIR evidence — BOTH `manifest_abs` and `raw_abs` must link through the exact same
+    #    `.snapshots_*` store in `manifest_abs.parent`. Never infer ownership from filename stem alone.
     m_store = _extract_custom_store_from_link(manifest_abs, "source_manifest.json")
     r_store = _extract_custom_store_from_link(raw_abs, "raw")
     if (
@@ -358,18 +359,6 @@ def _resolve_existing_custom_store_for_pair(raw_dir: Path, manifest_path: Path) 
         and _store_accepts_pair(m_store, allow_unowned=True)
     ):
         return m_store
-
-    #    4b. Pre-upgrade default-restore store without `owner.json`: standalone regular `manifest_abs` + `raw_abs`
-    #        linking into `<manifest_abs.parent>/.snapshots_<stem>_<12hex>/current/raw`.
-    if (
-        not manifest_abs.is_symlink()
-        and manifest_abs.is_file()
-        and r_store is not None
-        and r_store.parent == manifest_abs.parent
-        and _custom_store_stem_re(manifest_abs).match(r_store.name) is not None
-        and _store_accepts_pair(r_store, allow_unowned=True)
-    ):
-        return r_store
 
     return norm_store
 
@@ -395,23 +384,15 @@ def _reject_paths_inside_snapshot_store(
 
 
 def _canonical_raw_dir_is_owned(raw_dir_candidate: Path) -> str | None:
-    """Return an ownership reason string if `raw_dir_candidate` is an established or valid legacy canonical `raw/` directory."""
+    """Return an ownership reason string if `raw_dir_candidate` belongs to a canonical layout (established, legacy, incomplete, or clean checkout)."""
     if raw_dir_candidate.name != "raw":
         return None
     canonical_current = raw_dir_candidate.parent / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME
     if canonical_current.is_symlink():
         return f"established canonical snapshot at {canonical_current}"
     canonical_manifest = raw_dir_candidate.parent / "source_manifest.json"
-    if raw_dir_candidate.is_dir() and canonical_manifest.is_file():
-        try:
-            verify_raw_sources(
-                raw_dir=raw_dir_candidate,
-                manifest_path=canonical_manifest,
-                _already_resolved=True,
-            )
-            return f"valid legacy canonical snapshot at {canonical_manifest}"
-        except ManifestError:
-            pass
+    if canonical_manifest.is_file() and not canonical_manifest.is_symlink():
+        return f"canonical pin at {canonical_manifest}"
     return None
 
 
@@ -539,23 +520,34 @@ def _validate_hydration_ownership_locked(
                         f"snapshot store {entry.name} and cannot be taken over for raw_dir={raw_abs}."
                     )
 
-    # 3. Protect canonical `source_manifest.json` (both established `snapshots/current` and valid legacy `raw/` layouts)
+    # 3. Protect canonical `source_manifest.json` across ALL canonical states:
+    #    established `snapshots/current`, valid/incomplete/corrupted canonical `raw/`, and clean checkouts
+    #    with tracked regular `source_manifest.json` (and/or `PROVENANCE.md`) while `raw/` is absent.
     if not is_canonical and manifest_abs.name == "source_manifest.json":
+        assert expected_custom_store is not None
+        custom_store_already_active = (expected_custom_store / CURRENT_LINK_NAME).is_symlink()
         if canonical_current.is_symlink():
             raise ManifestError(
                 f"Manifest ownership conflict: {manifest_abs} is owned by the established canonical snapshot "
                 f"at {canonical_current} (raw_dir={canonical_raw}) and cannot be taken over for custom raw_dir={raw_abs}."
             )
-        if canonical_raw.exists() and manifest_abs.exists():
-            try:
-                verify_raw_sources(raw_dir=canonical_raw, manifest_path=manifest_abs, _already_resolved=True)
-                canonical_legacy_valid = True
-            except ManifestError:
-                canonical_legacy_valid = False
-            if canonical_legacy_valid:
+        if not custom_store_already_active:
+            if canonical_raw.exists() or canonical_raw.is_symlink():
                 raise ManifestError(
-                    f"Manifest ownership conflict: {manifest_abs} is owned by the valid legacy canonical snapshot "
-                    f"at {canonical_raw} and cannot be taken over for custom raw_dir={raw_abs}."
+                    f"Manifest ownership conflict: {manifest_abs} belongs to the canonical layout with "
+                    f"{canonical_raw} and cannot be taken over for custom raw_dir={raw_abs}."
+                )
+            if manifest_abs.exists() and not manifest_abs.is_symlink():
+                raise ManifestError(
+                    f"Manifest ownership conflict: existing canonical pin {manifest_abs} (regular file) "
+                    f"cannot be taken over for custom raw_dir={raw_abs}; use canonical raw_dir={canonical_raw} "
+                    "or specify a dedicated custom manifest path."
+                )
+            if prov_abs.exists() and not prov_abs.is_symlink():
+                raise ManifestError(
+                    f"Provenance ownership conflict: existing canonical {prov_abs} (regular file) "
+                    f"cannot be overwritten for custom raw_dir={raw_abs}; use canonical raw_dir={canonical_raw} "
+                    "or specify a dedicated custom manifest path."
                 )
 
     # 4. Check whether `prov_abs` is already symlink-bound to a different snapshot store

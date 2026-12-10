@@ -3627,7 +3627,8 @@ def test_pre_upgrade_f44f65f_symlinked_parent_custom_pair_upgrade_and_conflict(t
         conn_550.close()
 
     # 5. Pre-upgrade `f44f65f` default-restore pair created via `sym_parent` (regular manifest, no `owner.json`):
-    #    blocks conflicting `raw-B2` while permitting same-pair re-pin via `real_parent`
+    #    blocks conflicting `raw-B2` (and unprovable stem-only reuse via `real_parent`), while exact lexical-pair
+    #    re-pin via `sym_parent` upgrades cleanly with `owner.json` so subsequent `real_parent` re-pin succeeds.
     sym_raw_a2 = sym_parent / "raw-A2"
     sym_pin2 = sym_parent / "pin2.json"
     real_raw_a2 = real_parent / "raw-A2"
@@ -3651,10 +3652,14 @@ def test_pre_upgrade_f44f65f_symlinked_parent_custom_pair_upgrade_and_conflict(t
         hydrate_all(raw_dir=real_parent / "raw-B2", manifest_path=real_pin2, write_manifest=True, post_fn=post_575)
     with pytest.raises(ManifestError, match="Manifest ownership conflict"):
         hydrate_all(raw_dir=sym_parent / "raw-B2", manifest_path=sym_pin2, write_manifest=True, post_fn=post_575)
-    hydrate_all(raw_dir=real_raw_a2, manifest_path=real_pin2, write_manifest=True, post_fn=post_525)
+    # Upgrade via exact original symlinked pair (full lexical pair-hash proof), then verify resolved path re-pin works too!
+    hydrate_all(raw_dir=sym_raw_a2, manifest_path=sym_pin2, write_manifest=True, post_fn=post_525)
+    assert (leg_store2 / "owner.json").is_file()
+    hydrate_all(raw_dir=real_raw_a2, manifest_path=real_pin2, write_manifest=True, post_fn=post_550)
     assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_pin2_")] == [leg_store2_name]
     assert resolve_active_snapshot(sym_raw_a2, sym_pin2).generation_id is not None
     assert _run_fresh_verify_subprocess(sym_raw_a2, sym_pin2).returncode == 0
+    assert _run_fresh_verify_subprocess(real_raw_a2, real_pin2).returncode == 0
     assert sym_prov.is_symlink()
 
 
@@ -3833,3 +3838,272 @@ def test_report_markdown_derives_positive_obligation_count_from_current_snapshot
     assert f"Triage score bands & systematic MUS (`{pos_n:,}` positive FY 2022+ awards):" in report_md
     assert "4,957" not in report_md
     assert "awards with missing end dates (`0` with `$0` obligations/outlays, `0` with null outlays)" in report_md
+
+
+def test_pre_upgrade_f44f65f_same_stem_manifest_cannot_hijack_store_and_exact_pair_works(tmp_path: Path) -> None:
+    """Tenth-pass P1-1 regression: require full `(raw_dir, manifest_path)` pair identity before reusing a
+    pre-upgrade `f44f65f` custom store without `owner.json` (never infer ownership from filename stem alone).
+    Verifies:
+      1. Direct `f44f65f` default-restore (`raw-A` + `shared-pin.json`) rejects a conflicting re-pin using
+         `raw-A` + `shared-pin.toml` (both with distinct valid JSON and with copied manifest JSON) before
+         altering either manifest, `raw-A` symlink, or `current`; original pair passes fresh subprocess verify.
+      2. Same-pair re-pin still succeeds through BOTH a symlinked parent AND its resolved path (covering
+         direct default-restore stores, symlinked-parent bound stores re-pinned resolved-first then symlinked,
+         and symlinked-parent default-restore stores upgraded via exact lexical pair then resolved path).
+    """
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="STEM GUARD 500K", override_first_nih_amount=500000.0)
+    post_525 = _make_mock_api_post_fn(mutate_first_nih_title="STEM GUARD 525K", override_first_nih_amount=525000.0)
+    post_550 = _make_mock_api_post_fn(mutate_first_nih_title="STEM GUARD 550K", override_first_nih_amount=550000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="STEM HIJACK 575K", override_first_nih_amount=575000.0)
+
+    seed_root = tmp_path / "seed_p1_stem"
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_500)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    real_parent = tmp_path / "real_stem_dir"
+    real_parent.mkdir(parents=True, exist_ok=True)
+    sym_parent = tmp_path / "sym_stem_dir"
+    os.symlink(real_parent, sym_parent)
+
+    # --- Part A: Exact review reproducer — `f44f65f` default restore on (raw-A, shared-pin.json) vs shared-pin.toml ---
+    raw_a = real_parent / "raw-A"
+    pin_json = real_parent / "shared-pin.json"
+    pin_toml = real_parent / "shared-pin.toml"
+    shutil.copy2(seed_snap.manifest_path, pin_json)
+
+    store_a = hydrate_mod._custom_snapshot_store_dir(
+        hydrate_mod._norm_abs_path(raw_a),
+        hydrate_mod._norm_abs_path(pin_json),
+    )
+    gen_a = store_a / "gen_1700000000000_f44f65f_shared"
+    shutil.copytree(seed_snap.raw_dir, gen_a / "raw")
+    shutil.copy2(seed_snap.manifest_path, gen_a / "source_manifest.json")
+    shutil.copy2(seed_snap.provenance_path, gen_a / "PROVENANCE.md")
+    os.symlink(gen_a.name, store_a / CURRENT_LINK_NAME)
+    os.symlink(os.path.relpath(store_a / CURRENT_LINK_NAME / "raw", raw_a.parent), raw_a)
+    assert pin_json.is_file() and not pin_json.is_symlink()
+    assert not (store_a / "owner.json").exists()
+    assert _run_fresh_verify_subprocess(raw_a, pin_json).returncode == 0
+
+    orig_json_bytes = pin_json.read_bytes()
+    orig_raw_link = os.readlink(raw_a)
+    orig_cur_link = os.readlink(store_a / CURRENT_LINK_NAME)
+
+    # A1: `shared-pin.toml` containing separate valid JSON MUST fail before mutating anything
+    alt_toml_bytes = b'{"note": "separate valid json with matching filename stem"}\n'
+    pin_toml.write_bytes(alt_toml_bytes)
+    with pytest.raises(ManifestError, match="ownership conflict"):
+        hydrate_all(raw_dir=raw_a, manifest_path=pin_toml, write_manifest=True, post_fn=post_575)
+    assert pin_json.is_file() and not pin_json.is_symlink() and pin_json.read_bytes() == orig_json_bytes
+    assert pin_toml.is_file() and not pin_toml.is_symlink() and pin_toml.read_bytes() == alt_toml_bytes
+    assert os.readlink(raw_a) == orig_raw_link
+    assert os.readlink(store_a / CURRENT_LINK_NAME) == orig_cur_link
+    assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_shared-pin_")] == [store_a.name]
+
+    # A2: `shared-pin.toml` containing an EXACT COPY of `shared-pin.json`'s valid manifest JSON MUST ALSO fail!
+    pin_toml.write_bytes(orig_json_bytes)
+    with pytest.raises(ManifestError, match="ownership conflict"):
+        hydrate_all(raw_dir=raw_a, manifest_path=pin_toml, write_manifest=True, post_fn=post_575)
+    assert pin_json.is_file() and not pin_json.is_symlink() and pin_json.read_bytes() == orig_json_bytes
+    assert pin_toml.is_file() and not pin_toml.is_symlink() and pin_toml.read_bytes() == orig_json_bytes
+    assert os.readlink(raw_a) == orig_raw_link
+    assert os.readlink(store_a / CURRENT_LINK_NAME) == orig_cur_link
+    assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_shared-pin_")] == [store_a.name]
+
+    # Original pair MUST still verify in a fresh subprocess and build $500,000 in DuckDB!
+    assert _run_fresh_verify_subprocess(raw_a, pin_json).returncode == 0
+    conn_a, _ = build_warehouse(raw_dir=raw_a, manifest_path=pin_json, db_path=tmp_path / "stem_orig.duckdb")
+    try:
+        amt_a = conn_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_a.close()
+
+    # Legitimate same-pair re-pin of `(raw-A, shared-pin.json)` succeeds via BOTH symlinked and resolved parent!
+    hydrate_all(raw_dir=sym_parent / "raw-A", manifest_path=sym_parent / "shared-pin.json", write_manifest=True, post_fn=post_525)
+    assert (store_a / "owner.json").is_file()
+    hydrate_all(raw_dir=raw_a, manifest_path=pin_json, write_manifest=True, post_fn=post_550)
+    assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_shared-pin_")] == [store_a.name]
+    assert pin_toml.is_file() and not pin_toml.is_symlink() and pin_toml.read_bytes() == orig_json_bytes
+    assert _run_fresh_verify_subprocess(raw_a, pin_json).returncode == 0
+    assert _run_fresh_verify_subprocess(sym_parent / "raw-A", sym_parent / "shared-pin.json").returncode == 0
+
+    # --- Part B: Symlinked-parent `f44f65f` bound pair (`pair-b.json` vs `pair-b.toml`) ---
+    sym_raw_b = sym_parent / "raw-B"
+    sym_pin_b = sym_parent / "pair-b.json"
+    real_raw_b = real_parent / "raw-B"
+    real_pin_b = real_parent / "pair-b.json"
+    real_toml_b = real_parent / "pair-b.toml"
+    real_toml_b.write_bytes(orig_json_bytes)
+
+    store_b_name = hydrate_mod._custom_snapshot_store_dir(
+        Path(os.path.abspath(str(sym_raw_b))),
+        Path(os.path.abspath(str(sym_pin_b))),
+    ).name
+    assert store_b_name != hydrate_mod._custom_snapshot_store_dir(
+        hydrate_mod._norm_abs_path(sym_raw_b),
+        hydrate_mod._norm_abs_path(sym_pin_b),
+    ).name
+    store_b = real_parent / store_b_name
+    gen_b = store_b / "gen_1700000000000_f44f65f_bound_b"
+    shutil.copytree(seed_snap.raw_dir, gen_b / "raw")
+    shutil.copy2(seed_snap.manifest_path, gen_b / "source_manifest.json")
+    shutil.copy2(seed_snap.provenance_path, gen_b / "PROVENANCE.md")
+    os.symlink(gen_b.name, store_b / CURRENT_LINK_NAME)
+    os.symlink(f"{store_b_name}/{CURRENT_LINK_NAME}/raw", real_raw_b)
+    os.symlink(f"{store_b_name}/{CURRENT_LINK_NAME}/source_manifest.json", real_pin_b)
+    os.symlink(f"{store_b_name}/{CURRENT_LINK_NAME}/PROVENANCE.md", real_parent / "pair-b.provenance.md")
+    assert not (store_b / "owner.json").exists()
+
+    # Conflicting same-stem `pair-b.toml` rejected through BOTH symlinked and resolved parents
+    for r_arg, m_arg in ((sym_raw_b, sym_parent / "pair-b.toml"), (real_raw_b, real_toml_b)):
+        with pytest.raises(ManifestError, match="ownership conflict"):
+            hydrate_all(raw_dir=r_arg, manifest_path=m_arg, write_manifest=True, post_fn=post_575)
+    assert os.readlink(store_b / CURRENT_LINK_NAME) == gen_b.name
+    assert real_toml_b.is_file() and not real_toml_b.is_symlink() and real_toml_b.read_bytes() == orig_json_bytes
+    assert _run_fresh_verify_subprocess(sym_raw_b, sym_pin_b).returncode == 0
+    assert _run_fresh_verify_subprocess(real_raw_b, real_pin_b).returncode == 0
+
+    # Legitimate same-pair re-pin works immediately via RESOLVED path FIRST (full-pair symlink proof) AND then symlinked parent!
+    hydrate_all(raw_dir=real_raw_b, manifest_path=real_pin_b, write_manifest=True, post_fn=post_525)
+    assert (store_b / "owner.json").is_file()
+    hydrate_all(raw_dir=sym_raw_b, manifest_path=sym_pin_b, write_manifest=True, post_fn=post_550)
+    assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_pair-b_")] == [store_b_name]
+    assert _run_fresh_verify_subprocess(sym_raw_b, sym_pin_b).returncode == 0
+    assert _run_fresh_verify_subprocess(real_raw_b, real_pin_b).returncode == 0
+
+    # --- Part C: Symlinked-parent `f44f65f` default-restore pair (`pair-c.json` vs `pair-c.toml`) ---
+    sym_raw_c = sym_parent / "raw-C"
+    sym_pin_c = sym_parent / "pair-c.json"
+    real_raw_c = real_parent / "raw-C"
+    real_pin_c = real_parent / "pair-c.json"
+    real_toml_c = real_parent / "pair-c.toml"
+    shutil.copy2(seed_snap.manifest_path, real_pin_c)
+    real_toml_c.write_bytes(orig_json_bytes)
+
+    store_c_name = hydrate_mod._custom_snapshot_store_dir(
+        Path(os.path.abspath(str(sym_raw_c))),
+        Path(os.path.abspath(str(sym_pin_c))),
+    ).name
+    store_c = real_parent / store_c_name
+    gen_c = store_c / "gen_1700000000000_f44f65f_restore_c"
+    shutil.copytree(seed_snap.raw_dir, gen_c / "raw")
+    shutil.copy2(seed_snap.manifest_path, gen_c / "source_manifest.json")
+    shutil.copy2(seed_snap.provenance_path, gen_c / "PROVENANCE.md")
+    os.symlink(gen_c.name, store_c / CURRENT_LINK_NAME)
+    os.symlink(f"{store_c_name}/{CURRENT_LINK_NAME}/raw", real_raw_c)
+    assert not (store_c / "owner.json").exists()
+
+    # Conflicting same-stem `pair-c.toml` rejected through BOTH symlinked and resolved parents
+    for r_arg, m_arg in ((sym_raw_c, sym_parent / "pair-c.toml"), (real_raw_c, real_toml_c)):
+        with pytest.raises(ManifestError, match="ownership conflict"):
+            hydrate_all(raw_dir=r_arg, manifest_path=m_arg, write_manifest=True, post_fn=post_575)
+    assert os.readlink(store_c / CURRENT_LINK_NAME) == gen_c.name
+    assert real_pin_c.is_file() and not real_pin_c.is_symlink() and real_pin_c.read_bytes() == orig_json_bytes
+    assert real_toml_c.is_file() and not real_toml_c.is_symlink() and real_toml_c.read_bytes() == orig_json_bytes
+    assert _run_fresh_verify_subprocess(sym_raw_c, sym_pin_c).returncode == 0
+
+    # Legitimate same-pair re-pin succeeds via original symlinked parent (lexical full-pair hash), upgrading
+    # with `owner.json` + bound manifest so subsequent re-pin through resolved parent also succeeds!
+    hydrate_all(raw_dir=sym_raw_c, manifest_path=sym_pin_c, write_manifest=True, post_fn=post_525)
+    assert (store_c / "owner.json").is_file()
+    hydrate_all(raw_dir=real_raw_c, manifest_path=real_pin_c, write_manifest=True, post_fn=post_550)
+    assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_pair-c_")] == [store_c_name]
+    assert _run_fresh_verify_subprocess(sym_raw_c, sym_pin_c).returncode == 0
+    assert _run_fresh_verify_subprocess(real_raw_c, real_pin_c).returncode == 0
+
+
+def test_canonical_pin_protected_when_raw_absent_incomplete_or_corrupt(tmp_path: Path) -> None:
+    """Tenth-pass P1-2 regression: protect tracked canonical `data/source_manifest.json` and
+    `data/PROVENANCE.md` from custom `--raw-dir` takeover when `data/raw` and `snapshots/current` are
+    absent (clean checkout), incomplete, or fail verification — while preserving subsequent canonical
+    restoration, first-time custom pairs with their own manifest, and legitimate same-pair re-pins.
+    """
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="CANON PIN 500K", override_first_nih_amount=500000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="ALT CLAIM 575K", override_first_nih_amount=575000.0)
+    post_525 = _make_mock_api_post_fn(mutate_first_nih_title="CUSTOM REPIN 525K", override_first_nih_amount=525000.0)
+
+    seed_root = tmp_path / "seed_p1_canon"
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_500)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    def _assert_canonical_protected_and_restorable(case_name: str, setup_raw_fn) -> Path:
+        data_dir = tmp_path / case_name / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        canon_raw = data_dir / "raw"
+        canon_man = data_dir / "source_manifest.json"
+        canon_prov = data_dir / "PROVENANCE.md"
+        shutil.copy2(seed_snap.manifest_path, canon_man)
+        shutil.copy2(seed_snap.provenance_path, canon_prov)
+        setup_raw_fn(canon_raw)
+
+        man_bytes_before = canon_man.read_bytes()
+        prov_bytes_before = canon_prov.read_bytes()
+        alt_raw = tmp_path / case_name / "alt_raw"
+        alt_man = data_dir / "alt_pin.json"
+
+        # 1. Custom `--raw-dir` with tracked canonical `source_manifest.json` MUST fail in both re-pin and default modes!
+        with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+            hydrate_all(raw_dir=alt_raw, manifest_path=canon_man, write_manifest=True, post_fn=post_575)
+        with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+            hydrate_all(raw_dir=alt_raw, manifest_path=canon_man, write_manifest=False, post_fn=post_500)
+
+        # 2. Custom alternate manifest targeting canonical `data/raw` MUST also fail!
+        with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+            hydrate_all(raw_dir=canon_raw, manifest_path=alt_man, write_manifest=True, post_fn=post_575)
+
+        # Assert neither tracked file changed, both stay regular files, and no alternate raw/manifest or current was created
+        assert not alt_raw.exists() and not alt_raw.is_symlink()
+        assert not alt_man.exists() and not alt_man.is_symlink()
+        assert not (data_dir / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME).exists()
+        assert canon_man.is_file() and not canon_man.is_symlink() and canon_man.read_bytes() == man_bytes_before
+        assert canon_prov.is_file() and not canon_prov.is_symlink() and canon_prov.read_bytes() == prov_bytes_before
+
+        # 3. Subsequent canonical restore against original pin MUST succeed and pass fresh subprocess verify + DuckDB!
+        restored = hydrate_all(raw_dir=canon_raw, manifest_path=canon_man, write_manifest=False, post_fn=post_500)
+        assert restored["sources"][0]["sha256"] == json.loads(man_bytes_before.decode("utf-8"))["sources"][0]["sha256"]
+        assert canon_man.is_file() and not canon_man.is_symlink() and canon_man.read_bytes() == man_bytes_before
+        assert canon_prov.is_file() and not canon_prov.is_symlink() and canon_prov.read_bytes() == prov_bytes_before
+        assert _run_fresh_verify_subprocess(canon_raw, canon_man).returncode == 0
+        conn, _ = build_warehouse(raw_dir=canon_raw, manifest_path=canon_man, db_path=tmp_path / f"{case_name}.duckdb")
+        try:
+            amt = conn.execute(
+                "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+            ).fetchone()[0]
+            assert float(amt) == 500000.0
+        finally:
+            conn.close()
+        return data_dir
+
+    # Case A: Clean checkout — tracked files present, NO `data/raw`, NO `snapshots/current`
+    clean_data = _assert_canonical_protected_and_restorable("clean_checkout", lambda _r: None)
+
+    # Case B: Incomplete canonical `data/raw/` (only 3 of 12 files present; fails verify)
+    def setup_incomplete(raw_dir: Path) -> None:
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        for src_file in sorted(seed_snap.raw_dir.iterdir())[:3]:
+            shutil.copy2(src_file, raw_dir / src_file.name)
+        assert _run_fresh_verify_subprocess(raw_dir, raw_dir.parent / "source_manifest.json").returncode != 0
+
+    _assert_canonical_protected_and_restorable("incomplete_raw", setup_incomplete)
+
+    # Case C: Corrupted canonical `data/raw/` (all 12 files present, one tampered; fails verify)
+    def setup_corrupt(raw_dir: Path) -> None:
+        shutil.copytree(seed_snap.raw_dir, raw_dir)
+        target_file = sorted(raw_dir.iterdir())[0]
+        target_file.write_bytes(target_file.read_bytes() + b"\n")
+        assert _run_fresh_verify_subprocess(raw_dir, raw_dir.parent / "source_manifest.json").returncode != 0
+
+    _assert_canonical_protected_and_restorable("corrupt_raw", setup_corrupt)
+
+    # Case D: First-time custom pairs with their own manifest AND legitimate same-pair re-pins still work!
+    own_raw = tmp_path / "clean_checkout" / "custom_own_raw"
+    own_man = clean_data / "custom_own_pin.json"
+    hydrate_all(raw_dir=own_raw, manifest_path=own_man, write_manifest=True, post_fn=post_575)
+    assert _run_fresh_verify_subprocess(own_raw, own_man).returncode == 0
+    hydrate_all(raw_dir=own_raw, manifest_path=own_man, write_manifest=True, post_fn=post_525)
+    assert _run_fresh_verify_subprocess(own_raw, own_man).returncode == 0
+    # And canonical snapshot in `clean_data` still verifies cleanly!
+    assert _run_fresh_verify_subprocess(clean_data / "raw", clean_data / "source_manifest.json").returncode == 0
