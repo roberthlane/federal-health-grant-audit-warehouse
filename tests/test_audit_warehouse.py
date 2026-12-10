@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -4447,3 +4448,146 @@ def test_case_sensitive_filesystem_preserves_distinct_case_paths_and_locks(
         )
     }
     assert cs_canon.isdisjoint(cs_upper)
+
+
+def test_direct_generation_manifest_link_cannot_bypass_current_commit_point(tmp_path: Path) -> None:
+    """Twelfth-pass P1 regression: `_link_targets_path` MUST preserve the `current` component rather than
+    resolving through `current`. Replacing a custom manifest (or raw) symlink with a direct link to Gen A's
+    concrete generation directory MUST NOT count as bound through `current`; attempting to re-pin to Gen B
+    MUST fail before advancing `current` (never leaving mixed raw=B / manifest=A), and fresh CLI verify +
+    DuckDB MUST still see coherent Snapshot A ($500,000). Legitimate case-aliased `CURRENT` links remain valid.
+    """
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="COMMIT POINT A", override_first_nih_amount=500000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="COMMIT POINT B", override_first_nih_amount=575000.0)
+
+    work = tmp_path.resolve() / "direct_gen_link"
+    c_raw = work / "raw-A"
+    c_man = work / "pin.json"
+    hydrate_all(raw_dir=c_raw, manifest_path=c_man, write_manifest=True, post_fn=post_500)
+    snap_a = resolve_active_snapshot(c_raw, c_man)
+    assert snap_a.snapshots_dir is not None and snap_a.generation_id is not None
+    cur_link = snap_a.snapshots_dir / CURRENT_LINK_NAME
+    cur_target_before = os.readlink(cur_link)
+
+    # Confirm legitimate case-aliased `CURRENT` link still matches on case-insensitive volumes
+    if hydrate_mod._is_path_case_insensitive(work):
+        alias_link = work / "alias_case_manifest.json"
+        os.symlink(
+            os.path.relpath(snap_a.snapshots_dir / "CURRENT" / "SOURCE_MANIFEST.JSON", work),
+            alias_link,
+        )
+        assert hydrate_mod._link_targets_path(alias_link, cur_link / "source_manifest.json") is True
+        alias_link.unlink()
+
+    # 1. Replace `pin.json` symlink with a direct link to Gen A's concrete `source_manifest.json` (bypassing `current`)
+    c_man.unlink()
+    direct_man_rel = os.path.relpath(snap_a.manifest_path, c_man.parent)
+    os.symlink(direct_man_rel, c_man)
+    assert os.readlink(c_man) == direct_man_rel
+    assert hydrate_mod._link_targets_path(c_man, cur_link / "source_manifest.json") is False
+    assert _run_fresh_verify_subprocess(c_raw, c_man).returncode == 0
+
+    # Re-pin attempt MUST fail closed before advancing `current` (both in-process and subprocess with SIGKILL hook)
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=c_raw, manifest_path=c_man, write_manifest=True, post_fn=post_575)
+    sub = _spawn_custom_sigkill_repin(
+        tmp_path.resolve(),
+        tag="direct_gen_p1",
+        custom_raw=c_raw,
+        custom_manifest=c_man,
+        new_first_amount=575000.0,
+        new_title="COMMIT POINT B",
+        kill_step="after_current_switch",
+    )
+    assert sub.returncode != 0 and sub.returncode != -signal.SIGKILL
+    assert os.readlink(cur_link) == cur_target_before
+    assert os.readlink(c_man) == direct_man_rel
+
+    # Fresh CLI verify & DuckDB build MUST still see coherent Snapshot A ($500,000)!
+    res_v = _run_fresh_verify_subprocess(c_raw, c_man)
+    assert res_v.returncode == 0, res_v.stderr
+    conn_a, _ = build_warehouse(raw_dir=c_raw, manifest_path=c_man, db_path=tmp_path / "p1_direct_a.duckdb")
+    try:
+        amt_a = conn_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_a.close()
+
+    # 2. Symmetric check: direct link on `raw-A` to concrete `gen_.../raw` ALSO fails `_link_targets_path` & rejects re-pin
+    c_man.unlink()
+    os.symlink(os.path.relpath(cur_link / "source_manifest.json", c_man.parent), c_man)
+    c_raw.unlink()
+    os.symlink(os.path.relpath(snap_a.raw_dir, c_raw.parent), c_raw)
+    assert hydrate_mod._link_targets_path(c_raw, cur_link / "raw") is False
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=c_raw, manifest_path=c_man, write_manifest=True, post_fn=post_575)
+    assert os.readlink(cur_link) == cur_target_before
+    assert _run_fresh_verify_subprocess(c_raw, c_man).returncode == 0
+
+
+def test_recover_canonical_mirrors_promptly_reports_fifo_obstruction_without_hanging(tmp_path: Path) -> None:
+    """Twelfth-pass P2 regression: path normalization MUST NOT block when a FIFO (named pipe) occupies
+    canonical `data/raw` with no writer. Bounded subprocess `recover-mirrors` MUST exit promptly with a
+    nonzero obstruction error while preserving the FIFO, both tracked mirrors, and `snapshots/current`,
+    and while preserving leaf-symlink canonicalization behavior.
+    """
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Platform does not support os.mkfifo")
+
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="FIFO GEN A", override_first_nih_amount=500000.0)
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="FIFO GEN B", override_first_nih_amount=575000.0)
+
+    data_dir = tmp_path.resolve() / "fifo_obstruct" / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    prov_path = data_dir / "PROVENANCE.md"
+
+    hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_a)
+    stale_man_bytes = manifest_path.read_bytes()
+    stale_prov_bytes = prov_path.read_bytes()
+
+    hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_b)
+    cur_link = data_dir / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME
+    cur_target_before = os.readlink(cur_link)
+
+    # Plant stale tracked mirrors and replace `data/raw` symlink with a FIFO (no writer!)
+    manifest_path.write_bytes(stale_man_bytes)
+    prov_path.write_bytes(stale_prov_bytes)
+    raw_dir.unlink()
+    os.mkfifo(raw_dir)
+    assert stat.S_ISFIFO(os.lstat(raw_dir).st_mode)
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC_ROOT)
+    cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "federal_grant_audit.hydrate",
+            "recover-mirrors",
+            "--raw-dir",
+            str(raw_dir),
+            "--manifest",
+            str(manifest_path),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+    )
+    assert cli.returncode != 0
+    assert "obstruction" in (cli.stderr + cli.stdout).lower()
+    assert stat.S_ISFIFO(os.lstat(raw_dir).st_mode)
+    assert manifest_path.read_bytes() == stale_man_bytes
+    assert prov_path.read_bytes() == stale_prov_bytes
+    assert os.readlink(cur_link) == cur_target_before
+
+    # Verify leaf-symlink canonicalization is still preserved (broken symlink not dereferenced)
+    broken_link = data_dir / "BrokenLeafLink"
+    os.symlink("does_not_exist_target", broken_link)
+    if hydrate_mod._is_path_case_insensitive(data_dir):
+        assert hydrate_mod._norm_abs_path(data_dir / "brokenleaflink").name == "BrokenLeafLink"
+    else:
+        assert hydrate_mod._norm_abs_path(broken_link).name == "BrokenLeafLink"

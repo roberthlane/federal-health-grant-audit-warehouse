@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -246,7 +247,16 @@ def _is_path_case_insensitive(path: Path) -> bool:
 def _darwin_f_getpath(path: Path, *, follow_leaf_symlink: bool) -> Path | None:
     if sys.platform != "darwin" or not hasattr(fcntl, "F_GETPATH"):
         return None
-    flags = os.O_RDONLY if follow_leaf_symlink else (os.O_RDONLY | _DARWIN_O_SYMLINK)
+    try:
+        st = os.stat(path) if follow_leaf_symlink else os.lstat(path)
+    except OSError:
+        return None
+    mode = st.st_mode
+    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or (not follow_leaf_symlink and stat.S_ISLNK(mode))):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    if not follow_leaf_symlink:
+        flags |= _DARWIN_O_SYMLINK
     try:
         fd = os.open(str(path), flags)
     except OSError:
@@ -856,10 +866,16 @@ def _link_targets_path(link_path: Path, expected_target: Path) -> bool:
     if not link_path.is_symlink():
         return False
     resolved_lex = _symlink_lexical_target(link_path)
-    return _paths_equal(
-        _norm_through_store(resolved_lex),
-        _norm_through_store(Path(os.path.normpath(str(expected_target)))),
+    norm_actual = _norm_through_store(resolved_lex)
+    norm_expected = _norm_through_store(Path(os.path.normpath(str(expected_target))))
+    ci_anchor = (
+        norm_expected.parent.parent
+        if norm_expected.parent.name == CURRENT_LINK_NAME
+        else norm_expected
     )
+    if _is_path_case_insensitive(ci_anchor):
+        return str(norm_actual).casefold() == str(norm_expected).casefold()
+    return norm_actual == norm_expected
 
 
 def resolve_active_snapshot(
