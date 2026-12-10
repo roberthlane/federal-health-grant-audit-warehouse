@@ -3327,3 +3327,509 @@ def test_canonical_mirror_recovery_after_sigkill_between_switch_and_mirrors(tmp_
     assert noop_man["sources"][0]["sha256"] == gen_c_sha
     assert manifest_path.read_bytes() == gen_c_man_bytes
     assert prov_path.read_bytes() == gen_c_prov_bytes
+
+
+def test_custom_repin_protects_standalone_canonical_raw_and_generation_raw(tmp_path: Path) -> None:
+    """Ninth-pass Finding 1 (P1): custom re-pins with an alternate manifest MUST fail closed before
+    altering either (A) a standalone legacy canonical `raw/` directory or (B) the resolved `raw/`
+    directory inside an active snapshot generation (`snapshots/gen_*/raw` or `snapshots/current/raw`
+    or `.snapshots_*/gen_*/raw`). Original pairs MUST still verify and build $500k in a fresh process.
+    """
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="PROTECT RAW 500K", override_first_nih_amount=500000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="HIJACK RAW 575K", override_first_nih_amount=575000.0)
+
+    # --- Case A: standalone legacy canonical `data/raw` (plain dir, no snapshots/current) ---
+    seed_root = tmp_path / "seed_f1"
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_500)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    leg_data = tmp_path / "leg_canon" / "data"
+    leg_raw = leg_data / "raw"
+    leg_man = leg_data / "source_manifest.json"
+    leg_prov = leg_data / "PROVENANCE.md"
+    shutil.copytree(seed_snap.raw_dir, leg_raw)
+    shutil.copy2(seed_snap.manifest_path, leg_man)
+    shutil.copy2(seed_snap.provenance_path, leg_prov)
+    assert leg_raw.is_dir() and not leg_raw.is_symlink()
+    leg_man_bytes = leg_man.read_bytes()
+    leg_prov_bytes = leg_prov.read_bytes()
+    leg_raw_files = {p.name: p.read_bytes() for p in leg_raw.iterdir() if p.is_file()}
+
+    alt_same_dir = leg_data / "alt_manifest.json"
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=leg_raw, manifest_path=alt_same_dir, write_manifest=True, post_fn=post_575)
+    assert not alt_same_dir.exists() and not alt_same_dir.is_symlink()
+
+    alt_other_dir = tmp_path / "other_meta" / "alt_manifest_2.json"
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=leg_raw, manifest_path=alt_other_dir, write_manifest=True, post_fn=post_575)
+    assert not alt_other_dir.exists() and not alt_other_dir.is_symlink()
+
+    # Symlink alias pointing to standalone canonical `raw/` is also rejected
+    alias_raw = tmp_path / "alias_to_leg_raw"
+    os.symlink(leg_raw, alias_raw)
+    alt_alias_man = tmp_path / "other_meta" / "alt_alias.json"
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=alias_raw, manifest_path=alt_alias_man, write_manifest=True, post_fn=post_575)
+    assert not alt_alias_man.exists()
+
+    # Legacy canonical pair MUST remain completely intact and pass in a fresh process
+    assert leg_raw.is_dir() and not leg_raw.is_symlink()
+    assert {p.name: p.read_bytes() for p in leg_raw.iterdir() if p.is_file()} == leg_raw_files
+    assert leg_man.read_bytes() == leg_man_bytes
+    assert leg_prov.read_bytes() == leg_prov_bytes
+    assert _run_fresh_verify_subprocess(leg_raw, leg_man).returncode == 0
+    conn_a, _ = build_warehouse(raw_dir=leg_raw, manifest_path=leg_man, db_path=tmp_path / "f1_leg.duckdb")
+    try:
+        amt_a = conn_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_a.close()
+
+    # --- Case B: resolved `raw/` directory inside an active canonical generation (and custom generation) ---
+    act_data = tmp_path / "act_canon" / "data"
+    act_raw = act_data / "raw"
+    act_man = act_data / "source_manifest.json"
+    hydrate_all(raw_dir=act_raw, manifest_path=act_man, write_manifest=True, post_fn=post_500)
+    act_snap = resolve_active_snapshot(act_raw, act_man)
+    gen_dir = act_snap.manifest_path.parent
+    gen_raw = act_snap.raw_dir
+    assert gen_raw.is_dir() and not gen_raw.is_symlink()
+    gen_entries_before = sorted(p.name for p in gen_dir.iterdir())
+    gen_raw_files_before = {p.name: p.read_bytes() for p in gen_raw.iterdir() if p.is_file()}
+
+    # B1: targeting concrete `snapshots/gen_.../raw` with alternate manifest
+    alt_gen_man = tmp_path / "alt_gen_meta" / "hijack_gen.json"
+    with pytest.raises(ManifestError, match="Snapshot-store ownership conflict"):
+        hydrate_all(raw_dir=gen_raw, manifest_path=alt_gen_man, write_manifest=True, post_fn=post_575)
+    assert not alt_gen_man.exists()
+
+    # B2: targeting `snapshots/current/raw` with alternate manifest
+    alt_cur_man = tmp_path / "alt_gen_meta" / "hijack_cur.json"
+    with pytest.raises(ManifestError, match="Snapshot-store ownership conflict"):
+        hydrate_all(
+            raw_dir=act_data / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME / "raw",
+            manifest_path=alt_cur_man,
+            write_manifest=True,
+            post_fn=post_575,
+        )
+    assert not alt_cur_man.exists()
+
+    # B3: targeting concrete `snapshots/gen_.../raw` + `snapshots/gen_.../source_manifest.json` (looks canonical by filename!)
+    with pytest.raises(ManifestError, match="Snapshot-store ownership conflict"):
+        hydrate_all(raw_dir=gen_raw, manifest_path=act_snap.manifest_path, write_manifest=True, post_fn=post_575)
+
+    # Confirm zero mutation inside the immutable generation directory (not even a lock subdir!)
+    assert gen_raw.is_dir() and not gen_raw.is_symlink()
+    assert sorted(p.name for p in gen_dir.iterdir()) == gen_entries_before
+    assert {p.name: p.read_bytes() for p in gen_raw.iterdir() if p.is_file()} == gen_raw_files_before
+    assert _run_fresh_verify_subprocess(act_raw, act_man).returncode == 0
+    # Read-only verify on the concrete generation paths directly still works!
+    assert _run_fresh_verify_subprocess(gen_raw, act_snap.manifest_path).returncode == 0
+    conn_b, _ = build_warehouse(raw_dir=act_raw, manifest_path=act_man, db_path=tmp_path / "f1_act.duckdb")
+    try:
+        amt_b = conn_b.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_b) == 500000.0
+    finally:
+        conn_b.close()
+
+    # B4: resolved `raw/` inside a custom store `.snapshots_*/gen_*/raw` is also protected
+    cust_raw = tmp_path / "cust_prot" / "raw-C"
+    cust_man = tmp_path / "cust_prot" / "pin-C.json"
+    hydrate_all(raw_dir=cust_raw, manifest_path=cust_man, write_manifest=True, post_fn=post_500)
+    cust_snap = resolve_active_snapshot(cust_raw, cust_man)
+    with pytest.raises(ManifestError, match="Snapshot-store ownership conflict"):
+        hydrate_all(
+            raw_dir=cust_snap.raw_dir,
+            manifest_path=tmp_path / "cust_prot" / "other.json",
+            write_manifest=True,
+            post_fn=post_575,
+        )
+    assert _run_fresh_verify_subprocess(cust_raw, cust_man).returncode == 0
+
+
+def test_pre_upgrade_f44f65f_default_restore_preserves_manifest_ownership(tmp_path: Path) -> None:
+    """Ninth-pass Finding 2 (P1): an actual pre-upgrade `f44f65f` custom default restore leaves a regular
+    manifest file, a `.snapshots_<stem>_<tag>/current` store with NO `owner.json`, and `raw-A -> current/raw`.
+    After upgrading, a conflicting custom `raw-B` MUST be rejected before altering the manifest (including after
+    whitespace-only edits), while legitimate same-pair re-pin of `raw-A` succeeds and upgrades cleanly with `owner.json`.
+    """
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="F44F65F RESTORE 500K", override_first_nih_amount=500000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="CONFLICT 575K", override_first_nih_amount=575000.0)
+    post_525 = _make_mock_api_post_fn(mutate_first_nih_title="UPGRADE REPIN 525K", override_first_nih_amount=525000.0)
+
+    seed_root = tmp_path / "seed_f2"
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_500)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    work = tmp_path / "pre_upgrade_restore"
+    work.mkdir(parents=True, exist_ok=True)
+    raw_a = work / "raw-A"
+    raw_b = work / "raw-B"
+    shared_pin = work / "shared-pin.json"
+
+    # Materialize exact `f44f65f` default-restore on-disk state: regular manifest, store with NO `owner.json`, symlinked `raw-A`
+    shutil.copy2(seed_snap.manifest_path, shared_pin)
+    store_a = hydrate_mod._custom_snapshot_store_dir(
+        hydrate_mod._norm_abs_path(raw_a),
+        hydrate_mod._norm_abs_path(shared_pin),
+    )
+    gen_dir = store_a / "gen_1700000000000_f44f65f_a"
+    shutil.copytree(seed_snap.raw_dir, gen_dir / "raw")
+    shutil.copy2(seed_snap.manifest_path, gen_dir / "source_manifest.json")
+    shutil.copy2(seed_snap.provenance_path, gen_dir / "PROVENANCE.md")
+    os.symlink(gen_dir.name, store_a / CURRENT_LINK_NAME)
+    os.symlink(os.path.relpath(store_a / CURRENT_LINK_NAME / "raw", raw_a.parent), raw_a)
+
+    assert shared_pin.is_file() and not shared_pin.is_symlink()
+    assert not (store_a / "owner.json").exists()
+    assert _run_fresh_verify_subprocess(raw_a, shared_pin).returncode == 0
+    orig_pin_bytes = shared_pin.read_bytes()
+
+    # 1. Conflicting custom `raw-B` targeting `shared-pin.json` MUST be rejected before touching anything
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=raw_b, manifest_path=shared_pin, write_manifest=True, post_fn=post_575)
+    assert not raw_b.exists() and not raw_b.is_symlink()
+    assert shared_pin.is_file() and not shared_pin.is_symlink()
+    assert shared_pin.read_bytes() == orig_pin_bytes
+    assert _run_fresh_verify_subprocess(raw_a, shared_pin).returncode == 0
+
+    # 2. Still rejects conflicting `raw-B` even after a whitespace-only reformat of regular `shared-pin.json`
+    parsed_pin = json.loads(orig_pin_bytes.decode("utf-8"))
+    compact_bytes = (json.dumps(parsed_pin, separators=(",", ":")) + "  \n").encode("utf-8")
+    shared_pin.write_bytes(compact_bytes)
+    assert _run_fresh_verify_subprocess(raw_a, shared_pin).returncode == 0
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=raw_b, manifest_path=shared_pin, write_manifest=True, post_fn=post_575)
+    assert not raw_b.exists()
+    assert shared_pin.read_bytes() == compact_bytes
+    conn_a, _ = build_warehouse(raw_dir=raw_a, manifest_path=shared_pin, db_path=tmp_path / "f2_orig.duckdb")
+    try:
+        amt_a = conn_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_a.close()
+
+    # 3. Legitimate same-pair re-pin on `(raw-A, shared-pin.json)` succeeds, writes `owner.json`, and updates to $525k
+    man_a2 = hydrate_all(raw_dir=raw_a, manifest_path=shared_pin, write_manifest=True, post_fn=post_525)
+    assert (store_a / "owner.json").is_file()
+    assert shared_pin.is_symlink()
+    assert _run_fresh_verify_subprocess(raw_a, shared_pin).returncode == 0
+    conn_a2, m_a2 = build_warehouse(raw_dir=raw_a, manifest_path=shared_pin, db_path=tmp_path / "f2_repin.duckdb")
+    try:
+        assert m_a2["sources"][0]["sha256"] == man_a2["sources"][0]["sha256"]
+        amt_a2 = conn_a2.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a2) == 525000.0
+    finally:
+        conn_a2.close()
+
+
+def test_pre_upgrade_f44f65f_symlinked_parent_custom_pair_upgrade_and_conflict(tmp_path: Path) -> None:
+    """Ninth-pass Finding 3 (P2): recognize pre-upgrade `f44f65f` custom pairs created through a symlinked
+    parent directory (whose lexical `os.path.abspath` store ID differs from ancestor-normalized `_norm_abs_path`).
+    After upgrade, readers MUST still pin one committed generation (`generation_id is not None`), same-pair
+    re-pins MUST succeed (via either symlinked or real parent without creating duplicate stores), and
+    conflicting pairs MUST be rejected. Covers both bound (`--write-manifest`) and default-restore pairs.
+    """
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="SYMLINK PARENT 500K", override_first_nih_amount=500000.0)
+    post_525 = _make_mock_api_post_fn(mutate_first_nih_title="SYMLINK PARENT 525K", override_first_nih_amount=525000.0)
+    post_550 = _make_mock_api_post_fn(mutate_first_nih_title="SYMLINK PARENT 550K", override_first_nih_amount=550000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="SYMLINK CONFLICT 575K", override_first_nih_amount=575000.0)
+
+    seed_root = tmp_path / "seed_f3"
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_500)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    real_parent = tmp_path / "real_workspace_dir"
+    real_parent.mkdir(parents=True, exist_ok=True)
+    sym_parent = tmp_path / "symlinked_parent_alias"
+    os.symlink(real_parent, sym_parent)
+
+    sym_raw_a = sym_parent / "raw-A"
+    sym_raw_b = sym_parent / "raw-B"
+    sym_pin = sym_parent / "pin.json"
+    sym_prov = sym_parent / "pin.provenance.md"
+    real_raw_a = real_parent / "raw-A"
+    real_raw_b = real_parent / "raw-B"
+    real_pin = real_parent / "pin.json"
+
+    # Compute exact `f44f65f` store name (lexical abspath through `sym_parent`) and assert it differs from normalized store name!
+    legacy_store_name = hydrate_mod._custom_snapshot_store_dir(
+        Path(os.path.abspath(str(sym_raw_a))),
+        Path(os.path.abspath(str(sym_pin))),
+    ).name
+    norm_store_name = hydrate_mod._custom_snapshot_store_dir(
+        hydrate_mod._norm_abs_path(sym_raw_a),
+        hydrate_mod._norm_abs_path(sym_pin),
+    ).name
+    assert legacy_store_name != norm_store_name
+
+    # Build exact `f44f65f` bound pair layout (NO `owner.json`, symlinks pointing through `legacy_store/current`)
+    legacy_store = real_parent / legacy_store_name
+    gen_legacy = legacy_store / "gen_1700000000000_legacy_a"
+    shutil.copytree(seed_snap.raw_dir, gen_legacy / "raw")
+    shutil.copy2(seed_snap.manifest_path, gen_legacy / "source_manifest.json")
+    shutil.copy2(seed_snap.provenance_path, gen_legacy / "PROVENANCE.md")
+    os.symlink(gen_legacy.name, legacy_store / CURRENT_LINK_NAME)
+    os.symlink(f"{legacy_store_name}/{CURRENT_LINK_NAME}/raw", real_raw_a)
+    os.symlink(f"{legacy_store_name}/{CURRENT_LINK_NAME}/source_manifest.json", real_pin)
+    os.symlink(f"{legacy_store_name}/{CURRENT_LINK_NAME}/PROVENANCE.md", real_parent / "pin.provenance.md")
+    assert not (legacy_store / "owner.json").exists()
+
+    # 1. Readers MUST pin one committed generation via BOTH symlinked and real parent paths!
+    snap_sym = resolve_active_snapshot(sym_raw_a, sym_pin)
+    snap_real = resolve_active_snapshot(real_raw_a, real_pin)
+    assert snap_sym.generation_id == gen_legacy.name
+    assert snap_real.generation_id == gen_legacy.name
+    assert snap_sym.snapshots_dir == legacy_store.resolve()
+    assert snap_real.snapshots_dir == legacy_store.resolve()
+    assert _run_fresh_verify_subprocess(sym_raw_a, sym_pin).returncode == 0
+    assert _run_fresh_verify_subprocess(real_raw_a, real_pin).returncode == 0
+
+    # 2. Conflicting pairs (`raw-B` via BOTH symlinked and real parent) MUST be rejected!
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=sym_raw_b, manifest_path=sym_pin, write_manifest=True, post_fn=post_575)
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=real_raw_b, manifest_path=real_pin, write_manifest=True, post_fn=post_575)
+    assert not real_raw_b.exists() and not sym_raw_b.exists()
+    assert resolve_active_snapshot(sym_raw_a, sym_pin).generation_id == gen_legacy.name
+
+    # 3. Same-pair re-pin via `sym_parent` succeeds, reuses `legacy_store`, writes normalized `owner.json`, updates to $525k
+    hydrate_all(raw_dir=sym_raw_a, manifest_path=sym_pin, write_manifest=True, post_fn=post_525)
+    assert (legacy_store / "owner.json").is_file()
+    stores_after_sym = [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_pin_")]
+    assert stores_after_sym == [legacy_store_name]
+    snap_after_sym = resolve_active_snapshot(sym_raw_a, sym_pin)
+    assert snap_after_sym.generation_id is not None and snap_after_sym.generation_id != gen_legacy.name
+    assert _run_fresh_verify_subprocess(sym_raw_a, sym_pin).returncode == 0
+    assert _run_fresh_verify_subprocess(real_raw_a, real_pin).returncode == 0
+
+    # 4. Subsequent same-pair re-pin via `real_parent` ALSO reuses `legacy_store` and updates to $550k
+    hydrate_all(raw_dir=real_raw_a, manifest_path=real_pin, write_manifest=True, post_fn=post_550)
+    stores_after_real = [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_pin_")]
+    assert stores_after_real == [legacy_store_name]
+    assert _run_fresh_verify_subprocess(sym_raw_a, sym_pin).returncode == 0
+    conn_550, _ = build_warehouse(raw_dir=sym_raw_a, manifest_path=sym_pin, db_path=tmp_path / "f3_550.duckdb")
+    try:
+        amt_550 = conn_550.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_550) == 550000.0
+    finally:
+        conn_550.close()
+
+    # 5. Pre-upgrade `f44f65f` default-restore pair created via `sym_parent` (regular manifest, no `owner.json`):
+    #    blocks conflicting `raw-B2` while permitting same-pair re-pin via `real_parent`
+    sym_raw_a2 = sym_parent / "raw-A2"
+    sym_pin2 = sym_parent / "pin2.json"
+    real_raw_a2 = real_parent / "raw-A2"
+    real_pin2 = real_parent / "pin2.json"
+    shutil.copy2(seed_snap.manifest_path, real_pin2)
+    leg_store2_name = hydrate_mod._custom_snapshot_store_dir(
+        Path(os.path.abspath(str(sym_raw_a2))),
+        Path(os.path.abspath(str(sym_pin2))),
+    ).name
+    leg_store2 = real_parent / leg_store2_name
+    gen2 = leg_store2 / "gen_1700000000000_restore_a2"
+    shutil.copytree(seed_snap.raw_dir, gen2 / "raw")
+    shutil.copy2(seed_snap.manifest_path, gen2 / "source_manifest.json")
+    shutil.copy2(seed_snap.provenance_path, gen2 / "PROVENANCE.md")
+    os.symlink(gen2.name, leg_store2 / CURRENT_LINK_NAME)
+    os.symlink(f"{leg_store2_name}/{CURRENT_LINK_NAME}/raw", real_raw_a2)
+    assert real_pin2.is_file() and not real_pin2.is_symlink()
+    assert not (leg_store2 / "owner.json").exists()
+
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=real_parent / "raw-B2", manifest_path=real_pin2, write_manifest=True, post_fn=post_575)
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=sym_parent / "raw-B2", manifest_path=sym_pin2, write_manifest=True, post_fn=post_575)
+    hydrate_all(raw_dir=real_raw_a2, manifest_path=real_pin2, write_manifest=True, post_fn=post_525)
+    assert [p.name for p in real_parent.iterdir() if p.name.startswith(".snapshots_pin2_")] == [leg_store2_name]
+    assert resolve_active_snapshot(sym_raw_a2, sym_pin2).generation_id is not None
+    assert _run_fresh_verify_subprocess(sym_raw_a2, sym_pin2).returncode == 0
+    assert sym_prov.is_symlink()
+
+
+def test_recover_canonical_mirrors_rejects_stale_or_tampered_generation_provenance(tmp_path: Path) -> None:
+    """Ninth-pass Finding 4 (P2): `recover-mirrors` MUST validate active generation `PROVENANCE.md`
+    against the verified manifest before modifying either tracked mirror. A stale prior generation's
+    `PROVENANCE.md` placed inside the active generation MUST fail closed without publishing the stale
+    digest, while valid recovery succeeds and is safe to repeat idempotently.
+    """
+    data_dir = tmp_path / "rec_prov" / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    prov_path = data_dir / "PROVENANCE.md"
+
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="PROV GEN A", override_first_nih_amount=500000.0)
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="PROV GEN B", override_first_nih_amount=575000.0)
+    man_a = hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_a)
+    gen_a_digest_prefix = man_a["sources"][0]["sha256"][:16]
+    gen_a_prov_bytes = prov_path.read_bytes()
+    assert gen_a_digest_prefix in gen_a_prov_bytes.decode("utf-8")
+
+    man_b = hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_b)
+    gen_b_digest_prefix = man_b["sources"][0]["sha256"][:16]
+    assert gen_b_digest_prefix != gen_a_digest_prefix
+    gen_b_man_bytes = manifest_path.read_bytes()
+    gen_b_prov_bytes = prov_path.read_bytes()
+    assert gen_b_digest_prefix in gen_b_prov_bytes.decode("utf-8")
+
+    active_snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
+    active_gen_prov = active_snap.provenance_path
+
+    # Plant sentinel tracked mirrors and replace active Gen B's PROVENANCE.md with stale Gen A provenance!
+    sentinel_man = b'{"sentinel":"stale-tracked-manifest"}\n'
+    sentinel_prov = b"# SENTINEL TRACKED PROVENANCE\n"
+    manifest_path.write_bytes(sentinel_man)
+    prov_path.write_bytes(sentinel_prov)
+    active_gen_prov.write_bytes(gen_a_prov_bytes)
+
+    # 1. Python API MUST fail closed without publishing stale Gen A digest or touching either tracked mirror
+    with pytest.raises(ManifestError, match="does not match verified manifest"):
+        recover_canonical_mirrors(raw_dir=raw_dir, manifest_path=manifest_path)
+    assert manifest_path.read_bytes() == sentinel_man
+    assert prov_path.read_bytes() == sentinel_prov
+    assert gen_a_digest_prefix not in prov_path.read_text(encoding="utf-8")
+
+    # 2. CLI `recover-mirrors` MUST also exit non-zero and leave both mirrors untouched
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC_ROOT)
+    cli_fail = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "federal_grant_audit.hydrate",
+            "recover-mirrors",
+            "--raw-dir",
+            str(raw_dir),
+            "--manifest",
+            str(manifest_path),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert cli_fail.returncode != 0
+    assert "does not match verified manifest" in (cli_fail.stderr + cli_fail.stdout)
+    assert manifest_path.read_bytes() == sentinel_man
+    assert prov_path.read_bytes() == sentinel_prov
+
+    # 3. Restore valid Gen B provenance in active generation -> recovery succeeds and is safe to repeat idempotently
+    active_gen_prov.write_bytes(gen_b_prov_bytes)
+    rec1 = recover_canonical_mirrors(raw_dir=raw_dir, manifest_path=manifest_path)
+    assert rec1["sources"][0]["sha256"] == man_b["sources"][0]["sha256"]
+    assert manifest_path.read_bytes() == gen_b_man_bytes
+    assert prov_path.read_bytes() == gen_b_prov_bytes
+    assert gen_b_digest_prefix in prov_path.read_text(encoding="utf-8")
+    assert gen_a_digest_prefix not in prov_path.read_text(encoding="utf-8")
+
+    rec2 = recover_canonical_mirrors(raw_dir=raw_dir, manifest_path=manifest_path)
+    assert rec2["sources"][0]["sha256"] == man_b["sources"][0]["sha256"]
+    assert manifest_path.read_bytes() == gen_b_man_bytes
+    assert prov_path.read_bytes() == gen_b_prov_bytes
+
+
+def test_recover_canonical_mirrors_reports_obstructed_raw_path_and_preserves_state(tmp_path: Path) -> None:
+    """Ninth-pass Finding 5 (P2): when a regular file occupies canonical `data/raw`, `recover-mirrors`
+    MUST report the obstruction, preserve the obstructing file verbatim, and leave BOTH tracked mirrors
+    completely untouched. Removing the obstruction lets recovery complete cleanly.
+    """
+    data_dir = tmp_path / "rec_obstruct" / "data"
+    raw_dir = data_dir / "raw"
+    manifest_path = data_dir / "source_manifest.json"
+    prov_path = data_dir / "PROVENANCE.md"
+
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="OBSTRUCT A", override_first_nih_amount=500000.0)
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="OBSTRUCT B", override_first_nih_amount=575000.0)
+    hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_a)
+    stale_man_bytes = manifest_path.read_bytes()
+    stale_prov_bytes = prov_path.read_bytes()
+
+    hydrate_all(raw_dir=raw_dir, manifest_path=manifest_path, write_manifest=True, post_fn=post_b)
+    gen_b_man_bytes = manifest_path.read_bytes()
+    gen_b_prov_bytes = prov_path.read_bytes()
+
+    # Make tracked mirrors stale (Gen A) AND place a regular file at `data/raw`
+    manifest_path.write_bytes(stale_man_bytes)
+    prov_path.write_bytes(stale_prov_bytes)
+    raw_dir.unlink()
+    obstruct_bytes = b"REGULAR_FILE_OCCUPYING_DATA_RAW_DO_NOT_OVERWRITE\n"
+    raw_dir.write_bytes(obstruct_bytes)
+    assert raw_dir.is_file() and not raw_dir.is_symlink()
+
+    # 1. Python API reports obstruction, preserves file, and leaves BOTH tracked mirrors untouched
+    with pytest.raises(ManifestError, match="Raw path obstruction"):
+        recover_canonical_mirrors(raw_dir=raw_dir, manifest_path=manifest_path)
+    assert raw_dir.is_file() and not raw_dir.is_symlink()
+    assert raw_dir.read_bytes() == obstruct_bytes
+    assert manifest_path.read_bytes() == stale_man_bytes
+    assert prov_path.read_bytes() == stale_prov_bytes
+
+    # 2. CLI `recover-mirrors` also exits non-zero and preserves the file and both mirrors
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC_ROOT)
+    cli_obs = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "federal_grant_audit.hydrate",
+            "recover-mirrors",
+            "--raw-dir",
+            str(raw_dir),
+            "--manifest",
+            str(manifest_path),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert cli_obs.returncode != 0
+    assert "obstruction" in (cli_obs.stderr + cli_obs.stdout).lower()
+    assert raw_dir.is_file() and not raw_dir.is_symlink()
+    assert raw_dir.read_bytes() == obstruct_bytes
+    assert manifest_path.read_bytes() == stale_man_bytes
+    assert prov_path.read_bytes() == stale_prov_bytes
+
+    # 3. After user clears the obstructing file, recovery restores symlink and both tracked mirrors
+    raw_dir.unlink()
+    recover_canonical_mirrors(raw_dir=raw_dir, manifest_path=manifest_path)
+    assert raw_dir.is_symlink()
+    assert manifest_path.read_bytes() == gen_b_man_bytes
+    assert prov_path.read_bytes() == gen_b_prov_bytes
+    assert _run_fresh_verify_subprocess(raw_dir, manifest_path).returncode == 0
+
+
+def test_report_markdown_derives_positive_obligation_count_from_current_snapshot(tmp_path: Path) -> None:
+    """Ninth-pass Finding 6 (P2): `AUDIT_REPORT.md` MUST derive its positive FY 2022+ obligation award
+    count (and missing-end-date / null-outlay counts) from the current snapshot instead of hardcoding `4,957`.
+    On a mocked refresh with 12 positive FY 2022+ awards, JSON and Markdown MUST agree on `12`.
+    """
+    raw_dir = tmp_path / "mock_report" / "raw"
+    manifest_path = tmp_path / "mock_report" / "source_manifest.json"
+    art_dir = tmp_path / "mock_report" / "artifacts"
+    db_path = tmp_path / "mock_report" / "mock_report.duckdb"
+
+    hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(),
+    )
+    summary = run_pipeline(raw_dir=raw_dir, manifest_path=manifest_path, db_path=db_path, artifacts_dir=art_dir)
+    assert summary["warehouse_scale"]["sql_tests_passed"] == summary["warehouse_scale"]["sql_tests_total"] == 13
+
+    pos_n = summary["outlay_liquidation"]["clean_fy22_plus_positive_obligation_awards"]
+    assert pos_n == 12
+    report_md = (art_dir / "AUDIT_REPORT.md").read_text(encoding="utf-8")
+    assert f"Triage score bands & systematic MUS (`{pos_n:,}` positive FY 2022+ awards):" in report_md
+    assert "4,957" not in report_md
+    assert "awards with missing end dates (`0` with `$0` obligations/outlays, `0` with null outlays)" in report_md

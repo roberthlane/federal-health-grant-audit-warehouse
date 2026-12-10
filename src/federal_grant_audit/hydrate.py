@@ -227,22 +227,192 @@ def _hydrate_writer_lock_files(raw_abs: Path, manifest_abs: Path, prov_abs: Path
     ]
     if _is_canonical_snapshot_layout(raw_abs, manifest_abs) or manifest_abs.name == "source_manifest.json":
         locks.append(manifest_abs.parent / SNAPSHOTS_DIR_NAME / ".hydrate.lock")
+    if raw_abs.name == "raw":
+        locks.append(raw_abs.parent / SNAPSHOTS_DIR_NAME / ".hydrate.lock")
     return locks
 
 
 def _symlink_lexical_target(link_path: Path) -> Path:
+    link_norm = _norm_abs_path(link_path)
     raw_target = os.readlink(link_path)
-    return Path(os.path.normpath(os.path.join(str(link_path.parent), raw_target)))
+    return Path(os.path.normpath(os.path.join(str(link_norm.parent), raw_target)))
 
 
-def _path_targets_snapshot_store(target: Path) -> bool:
-    parts = target.parts
+def _norm_through_store(path: Path) -> Path:
+    """Normalize ancestor symlinks of a store path without dereferencing a `current` commit pointer."""
+    if path.parent.name == CURRENT_LINK_NAME:
+        return _norm_abs_path(path.parent.parent) / CURRENT_LINK_NAME / path.name
+    return _norm_abs_path(path)
+
+
+def _path_is_inside_snapshot_store_single(cand: Path) -> bool:
+    parts = cand.parts
     for idx, part in enumerate(parts):
         if part.startswith(".snapshots_"):
             return True
-        if part == SNAPSHOTS_DIR_NAME and idx + 1 < len(parts) and parts[idx + 1] == CURRENT_LINK_NAME:
+        if part == SNAPSHOTS_DIR_NAME:
+            if idx + 1 < len(parts):
+                child = parts[idx + 1]
+                if child == CURRENT_LINK_NAME or child.startswith(("gen_", ".stage_", ".retired_", ".locks")):
+                    return True
+            store_dir = Path(*parts[: idx + 1])
+            if (store_dir / CURRENT_LINK_NAME).is_symlink() or (store_dir / ".hydrate.lock").exists():
+                return True
+    return False
+
+
+def _is_inside_snapshot_store(path: Path) -> bool:
+    """True if `path` (lexically or after ancestor-only resolution, without dereferencing a leaf symlink) lies inside a snapshot store."""
+    for cand in (Path(os.path.abspath(str(path))), _norm_abs_path(path)):
+        if _path_is_inside_snapshot_store_single(cand):
             return True
     return False
+
+
+def _path_targets_snapshot_store(target: Path) -> bool:
+    return _is_inside_snapshot_store(target)
+
+
+def _custom_store_stem_re(manifest_abs: Path) -> re.Pattern[str]:
+    safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", manifest_abs.stem) or "manifest"
+    return re.compile(rf"^\.snapshots_{re.escape(safe_stem)}_[0-9a-f]{{12}}$")
+
+
+def _extract_custom_store_from_link(link_path: Path, expected_leaf: str) -> Path | None:
+    if not link_path.is_symlink():
+        return None
+    lex_target = _symlink_lexical_target(link_path)
+    if lex_target.name != expected_leaf or lex_target.parent.name != CURRENT_LINK_NAME:
+        return None
+    store = _norm_abs_path(lex_target.parent.parent)
+    if not (store.name.startswith(".snapshots_") and store.is_dir() and not store.is_symlink()):
+        return None
+    return store
+
+
+def _owner_matches_pair(store_dir: Path, raw_abs: Path, manifest_abs: Path) -> bool | None:
+    """Return True if `store_dir/owner.json` matches `(raw_abs, manifest_abs)`, False if owned by another pair/corrupt, None if absent."""
+    owner_file = store_dir / "owner.json"
+    if not owner_file.exists():
+        return None
+    try:
+        owner = _json_loads_strict(owner_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ManifestError):
+        return False
+    if not isinstance(owner, dict):
+        return False
+    owner_raw = owner.get("raw_dir")
+    owner_man = owner.get("manifest_path")
+    if not isinstance(owner_raw, str) or not isinstance(owner_man, str):
+        return False
+    return _norm_abs_path(Path(owner_raw)) == raw_abs and _norm_abs_path(Path(owner_man)) == manifest_abs
+
+
+def _resolve_existing_custom_store_for_pair(raw_dir: Path, manifest_path: Path) -> Path:
+    """Resolve the custom snapshot store for `(raw_dir, manifest_path)`, recognizing pre-upgrade `f44f65f` stores created via symlinked parents."""
+    raw_abs = _norm_abs_path(raw_dir)
+    manifest_abs = _norm_abs_path(manifest_path)
+    norm_store = _custom_snapshot_store_dir(raw_abs, manifest_abs)
+
+    def _store_accepts_pair(candidate: Path, *, allow_unowned: bool) -> bool:
+        if not (candidate.is_dir() and not candidate.is_symlink()):
+            return False
+        if not (candidate / CURRENT_LINK_NAME).is_symlink():
+            return False
+        owned = _owner_matches_pair(candidate, raw_abs, manifest_abs)
+        if owned is True:
+            return True
+        if owned is False:
+            return False
+        return allow_unowned
+
+    # 1. Exact ancestor-normalized store (standard post-upgrade path)
+    if _store_accepts_pair(norm_store, allow_unowned=True):
+        return norm_store
+
+    # 2. Pre-upgrade `f44f65f` lexical-abspath store (when caller invokes via symlinked parent)
+    raw_lex = Path(os.path.abspath(str(raw_dir)))
+    man_lex = Path(os.path.abspath(str(manifest_path)))
+    legacy_store = manifest_abs.parent / _custom_snapshot_store_dir(raw_lex, man_lex).name
+    if legacy_store != norm_store and _store_accepts_pair(legacy_store, allow_unowned=True):
+        return legacy_store
+
+    # 3. Existing store in `manifest_abs.parent` whose `owner.json` explicitly names `(raw_abs, manifest_abs)`
+    if manifest_abs.parent.is_dir():
+        for entry in sorted(manifest_abs.parent.iterdir(), key=lambda p: p.name):
+            if not (entry.is_dir() and not entry.is_symlink() and entry.name.startswith(".snapshots_")):
+                continue
+            entry_norm = _norm_abs_path(entry)
+            if _store_accepts_pair(entry_norm, allow_unowned=False):
+                return entry_norm
+
+    # 4. Pre-upgrade `f44f65f` store without `owner.json` invoked via real path (or alternate symlink alias):
+    #    4a. Both `manifest_abs` and `raw_abs` link through the exact same `.snapshots_*` store in `manifest_abs.parent`.
+    m_store = _extract_custom_store_from_link(manifest_abs, "source_manifest.json")
+    r_store = _extract_custom_store_from_link(raw_abs, "raw")
+    if (
+        m_store is not None
+        and r_store is not None
+        and m_store == r_store
+        and m_store.parent == manifest_abs.parent
+        and _store_accepts_pair(m_store, allow_unowned=True)
+    ):
+        return m_store
+
+    #    4b. Pre-upgrade default-restore store without `owner.json`: standalone regular `manifest_abs` + `raw_abs`
+    #        linking into `<manifest_abs.parent>/.snapshots_<stem>_<12hex>/current/raw`.
+    if (
+        not manifest_abs.is_symlink()
+        and manifest_abs.is_file()
+        and r_store is not None
+        and r_store.parent == manifest_abs.parent
+        and _custom_store_stem_re(manifest_abs).match(r_store.name) is not None
+        and _store_accepts_pair(r_store, allow_unowned=True)
+    ):
+        return r_store
+
+    return norm_store
+
+
+def _reject_paths_inside_snapshot_store(
+    raw_dir: Path,
+    manifest_path: Path,
+    raw_abs: Path,
+    manifest_abs: Path,
+    prov_abs: Path,
+) -> None:
+    """Reject mutating operations targeting paths inside any snapshot store BEFORE creating locks or altering files."""
+    for label, orig, norm in (
+        ("raw_dir", raw_dir, raw_abs),
+        ("manifest", manifest_path, manifest_abs),
+        ("provenance", prov_abs, prov_abs),
+    ):
+        if _is_inside_snapshot_store(orig) or _is_inside_snapshot_store(norm):
+            raise ManifestError(
+                f"Snapshot-store ownership conflict: {label} path {orig} (resolved: {norm}) lies inside an "
+                "internal snapshot store and cannot be used as a writable hydration target."
+            )
+
+
+def _canonical_raw_dir_is_owned(raw_dir_candidate: Path) -> str | None:
+    """Return an ownership reason string if `raw_dir_candidate` is an established or valid legacy canonical `raw/` directory."""
+    if raw_dir_candidate.name != "raw":
+        return None
+    canonical_current = raw_dir_candidate.parent / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME
+    if canonical_current.is_symlink():
+        return f"established canonical snapshot at {canonical_current}"
+    canonical_manifest = raw_dir_candidate.parent / "source_manifest.json"
+    if raw_dir_candidate.is_dir() and canonical_manifest.is_file():
+        try:
+            verify_raw_sources(
+                raw_dir=raw_dir_candidate,
+                manifest_path=canonical_manifest,
+                _already_resolved=True,
+            )
+            return f"valid legacy canonical snapshot at {canonical_manifest}"
+        except ManifestError:
+            pass
+    return None
 
 
 def _validate_hydration_ownership_locked(
@@ -250,10 +420,23 @@ def _validate_hydration_ownership_locked(
     raw_abs: Path,
     manifest_abs: Path,
     prov_abs: Path,
+    expected_custom_store: Path | None = None,
 ) -> None:
-    """Fail closed under the shared writer lock if `manifest_abs`, `prov_abs`, or `raw_abs` is already owned by another pair."""
+    """Fail closed under the shared writer lock if `manifest_abs`, `prov_abs`, or `raw_abs` is already owned by another pair or obstructed."""
+    _reject_paths_inside_snapshot_store(raw_abs, manifest_abs, raw_abs, manifest_abs, prov_abs)
+
+    if not raw_abs.is_symlink() and raw_abs.exists() and not raw_abs.is_dir():
+        raise ManifestError(
+            f"Raw path obstruction: {raw_abs} is occupied by a non-directory file; refusing to overwrite it or alter mirrors."
+        )
+    if not manifest_abs.is_symlink() and manifest_abs.exists() and manifest_abs.is_dir():
+        raise ManifestError(f"Manifest path obstruction: {manifest_abs} is a directory.")
+    if not prov_abs.is_symlink() and prov_abs.exists() and prov_abs.is_dir():
+        raise ManifestError(f"Provenance path obstruction: {prov_abs} is a directory.")
+
     is_canonical = _is_canonical_snapshot_layout(raw_abs, manifest_abs)
-    expected_custom_store = None if is_canonical else _custom_snapshot_store_dir(raw_abs, manifest_abs)
+    if not is_canonical and expected_custom_store is None:
+        expected_custom_store = _custom_snapshot_store_dir(raw_abs, manifest_abs)
     canonical_raw = manifest_abs.parent / "raw"
     canonical_snapshots = manifest_abs.parent / SNAPSHOTS_DIR_NAME
     canonical_current = canonical_snapshots / CURRENT_LINK_NAME
@@ -276,37 +459,85 @@ def _validate_hydration_ownership_locked(
                     f"({os.readlink(manifest_abs)}) and cannot be taken over for raw_dir={raw_abs}."
                 )
 
-    # 2. Check custom snapshot store owner manifests in `manifest_abs.parent` (catches both bound & post-restore pairs)
-    if manifest_abs.parent.is_dir():
-        for entry in sorted(manifest_abs.parent.iterdir(), key=lambda p: p.name):
+    # 2. Check custom snapshot stores in `manifest_abs.parent` and `raw_abs.parent`
+    #    (catches both post-upgrade `owner.json` pairs AND pre-upgrade `f44f65f` default-restore stores without `owner.json`)
+    manifest_stem_re = _custom_store_stem_re(manifest_abs)
+    scanned_dirs: list[Path] = []
+    for parent_dir in (manifest_abs.parent, raw_abs.parent):
+        if parent_dir.is_dir() and parent_dir not in scanned_dirs:
+            scanned_dirs.append(parent_dir)
+    for parent_dir in scanned_dirs:
+        for entry in sorted(parent_dir.iterdir(), key=lambda p: p.name):
             if not (entry.is_dir() and not entry.is_symlink() and entry.name.startswith(".snapshots_")):
                 continue
-            if expected_custom_store is not None and _norm_abs_path(entry) == expected_custom_store:
+            entry_norm = _norm_abs_path(entry)
+            if expected_custom_store is not None and entry_norm == expected_custom_store:
                 continue
             if not (entry / CURRENT_LINK_NAME).is_symlink():
                 continue
             owner_file = entry / "owner.json"
-            if not owner_file.is_file():
+            if owner_file.is_file():
+                try:
+                    owner = _json_loads_strict(owner_file.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError, ManifestError):
+                    continue
+                if not isinstance(owner, dict):
+                    continue
+                owner_raw_s = owner.get("raw_dir")
+                owner_man_s = owner.get("manifest_path")
+                owner_prov_s = owner.get("provenance_path")
+                o_raw = _norm_abs_path(Path(owner_raw_s)) if isinstance(owner_raw_s, str) else None
+                o_man = _norm_abs_path(Path(owner_man_s)) if isinstance(owner_man_s, str) else None
+                o_prov = _norm_abs_path(Path(owner_prov_s)) if isinstance(owner_prov_s, str) else None
+                if o_man == manifest_abs and o_raw != raw_abs:
+                    raise ManifestError(
+                        f"Manifest ownership conflict: {manifest_abs} is already owned by pair "
+                        f"(raw_dir={owner_raw_s}, store={entry.name}) and cannot be taken over for raw_dir={raw_abs}."
+                    )
+                if o_prov == prov_abs and o_raw != raw_abs:
+                    raise ManifestError(
+                        f"Provenance ownership conflict: {prov_abs} is already owned by pair "
+                        f"(raw_dir={owner_raw_s}, store={entry.name}) and cannot be taken over for raw_dir={raw_abs}."
+                    )
+                if o_raw == raw_abs and o_man != manifest_abs:
+                    raise ManifestError(
+                        f"Raw-directory ownership conflict: {raw_abs} is already owned by pair "
+                        f"(manifest={owner_man_s}, store={entry.name}) and cannot be bound to manifest={manifest_abs}."
+                    )
                 continue
-            try:
-                owner = _json_loads_strict(owner_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError, ManifestError):
-                continue
-            if not isinstance(owner, dict):
-                continue
-            owner_raw = owner.get("raw_dir")
-            owner_man = owner.get("manifest_path")
-            owner_prov = owner.get("provenance_path")
-            if owner_man == str(manifest_abs) and owner_raw != str(raw_abs):
-                raise ManifestError(
-                    f"Manifest ownership conflict: {manifest_abs} is already owned by pair "
-                    f"(raw_dir={owner_raw}, store={entry.name}) and cannot be taken over for raw_dir={raw_abs}."
-                )
-            if owner_prov == str(prov_abs) and owner_raw != str(raw_abs):
-                raise ManifestError(
-                    f"Provenance ownership conflict: {prov_abs} is already owned by pair "
-                    f"(raw_dir={owner_raw}, store={entry.name}) and cannot be taken over for raw_dir={raw_abs}."
-                )
+
+            # Pre-upgrade `f44f65f` store (no `owner.json`): detect active ownership of a standalone regular manifest
+            if parent_dir == manifest_abs.parent and manifest_stem_re.match(entry.name) is not None and manifest_abs.is_file():
+                other_owned = False
+                try:
+                    other_gen = (entry / CURRENT_LINK_NAME).resolve(strict=True)
+                    other_raw = other_gen / "raw"
+                    other_man = other_gen / "source_manifest.json"
+                    if other_man.is_file():
+                        try:
+                            if _json_loads_strict(manifest_abs.read_text(encoding="utf-8")) == _json_loads_strict(
+                                other_man.read_text(encoding="utf-8")
+                            ):
+                                other_owned = True
+                        except (OSError, json.JSONDecodeError, ManifestError):
+                            pass
+                    if not other_owned and other_raw.is_dir():
+                        try:
+                            verify_raw_sources(
+                                raw_dir=other_raw,
+                                manifest_path=manifest_abs,
+                                _already_resolved=True,
+                            )
+                            other_owned = True
+                        except ManifestError:
+                            pass
+                except OSError:
+                    pass
+                if other_owned:
+                    raise ManifestError(
+                        f"Manifest ownership conflict: {manifest_abs} is already owned by pre-upgrade "
+                        f"snapshot store {entry.name} and cannot be taken over for raw_dir={raw_abs}."
+                    )
 
     # 3. Protect canonical `source_manifest.json` (both established `snapshots/current` and valid legacy `raw/` layouts)
     if not is_canonical and manifest_abs.name == "source_manifest.json":
@@ -344,7 +575,7 @@ def _validate_hydration_ownership_locked(
                     f"({os.readlink(prov_abs)}) and cannot be taken over for raw_dir={raw_abs}."
                 )
 
-    # 5. Check whether `raw_abs` is already symlink-bound to a different snapshot store
+    # 5. Check whether `raw_abs` is already owned (either symlink-bound to another store OR an existing canonical `raw/` directory)
     if raw_abs.is_symlink():
         lex_raw = _symlink_lexical_target(raw_abs)
         expected_raw_target = (
@@ -356,6 +587,30 @@ def _validate_hydration_ownership_locked(
             raise ManifestError(
                 f"Raw-directory ownership conflict: {raw_abs} is already owned by another snapshot pair "
                 f"({os.readlink(raw_abs)}) and cannot be bound to manifest={manifest_abs}."
+            )
+        if not is_canonical and not _link_targets_path(raw_abs, expected_raw_target):
+            try:
+                resolved_raw = raw_abs.resolve(strict=True)
+            except OSError:
+                resolved_raw = None
+            if resolved_raw is not None:
+                if _is_inside_snapshot_store(resolved_raw):
+                    raise ManifestError(
+                        f"Raw-directory ownership conflict: {raw_abs} resolves inside snapshot store {resolved_raw} "
+                        f"and cannot be bound to manifest={manifest_abs}."
+                    )
+                canonical_reason = _canonical_raw_dir_is_owned(resolved_raw)
+                if canonical_reason is not None:
+                    raise ManifestError(
+                        f"Raw-directory ownership conflict: {raw_abs} resolves to {resolved_raw}, which is owned by "
+                        f"the {canonical_reason} and cannot be bound to manifest={manifest_abs}."
+                    )
+    elif not is_canonical:
+        canonical_reason = _canonical_raw_dir_is_owned(raw_abs)
+        if canonical_reason is not None:
+            raise ManifestError(
+                f"Raw-directory ownership conflict: {raw_abs} is owned by the {canonical_reason} "
+                f"and cannot be taken over for custom manifest={manifest_abs}."
             )
 
 
@@ -415,12 +670,11 @@ def _custom_provenance_path(manifest_abs: Path) -> Path:
 
 
 def _link_targets_path(link_path: Path, expected_target: Path) -> bool:
-    """True iff `link_path` is a symlink whose lexically normalized target matches `expected_target`."""
+    """True iff `link_path` is a symlink whose ancestor-normalized target matches `expected_target` without dereferencing `current`."""
     if not link_path.is_symlink():
         return False
-    raw_target = os.readlink(link_path)
-    resolved_lex = Path(os.path.normpath(os.path.join(str(link_path.parent), raw_target)))
-    return resolved_lex == Path(os.path.normpath(str(expected_target)))
+    resolved_lex = _symlink_lexical_target(link_path)
+    return _norm_through_store(resolved_lex) == _norm_through_store(Path(os.path.normpath(str(expected_target))))
 
 
 def resolve_active_snapshot(
@@ -465,7 +719,7 @@ def resolve_active_snapshot(
         )
 
     if not _is_canonical_snapshot_layout(raw_abs, manifest_abs):
-        custom_store = _custom_snapshot_store_dir(raw_abs, manifest_abs)
+        custom_store = _resolve_existing_custom_store_for_pair(raw_dir, manifest_path)
         custom_current = custom_store / CURRENT_LINK_NAME
         # Resolve the pair-scoped commit pointer whenever `current` exists and `manifest_abs` links through it.
         # Because writers ALWAYS wire `manifest_abs -> current/source_manifest.json` BEFORE moving legacy raw_abs
@@ -1339,7 +1593,7 @@ def validate_manifest_structure(manifest: Any) -> dict[str, Any]:
     return manifest
 
 
-def write_provenance_markdown(manifest: dict[str, Any], out_path: Path = DEFAULT_PROVENANCE_MD) -> None:
+def render_provenance_markdown(manifest: dict[str, Any]) -> str:
     daims = manifest["daims_award_type_comparison"]
     lines = [
         "# Source Provenance Ledger",
@@ -1380,8 +1634,12 @@ def write_provenance_markdown(manifest: dict[str, Any], out_path: Path = DEFAULT
         f"| **TOTAL (6 AMCs)** | — | **{daims['total_legacy_02_05_awards']:,}** | "
         f"**{daims['total_daims_f001_f002_awards']:,}** | **{daims['total_combined_awards']:,}** | **{daims['daims_share_pct']:.2f}%** |"
     )
+    return "\n".join(lines) + "\n"
+
+
+def write_provenance_markdown(manifest: dict[str, Any], out_path: Path = DEFAULT_PROVENANCE_MD) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out_path.write_text(render_provenance_markdown(manifest), encoding="utf-8")
 
 
 def _atomic_copy_file(src: Path, dst: Path) -> None:
@@ -1443,11 +1701,12 @@ def _seed_legacy_generation_if_needed(
         shutil.copy2(manifest_path, seed_manifest)
         _fsync_file(seed_manifest)
         seed_prov = seed_stage / "PROVENANCE.md"
-        if prov_path.exists():
+        loaded = _json_loads_strict(seed_manifest.read_text(encoding="utf-8"))
+        expected_seed_prov = render_provenance_markdown(loaded).encode("utf-8")
+        if prov_path.is_file() and prov_path.read_bytes() == expected_seed_prov:
             shutil.copy2(prov_path, seed_prov)
         else:
-            loaded = _json_loads_strict(seed_manifest.read_text(encoding="utf-8"))
-            write_provenance_markdown(loaded, seed_prov)
+            seed_prov.write_bytes(expected_seed_prov)
         _fsync_file(seed_prov)
         verify_raw_sources(raw_dir=seed_raw, manifest_path=seed_manifest, _already_resolved=True)
         _fsync_dir(seed_raw)
@@ -1466,6 +1725,25 @@ def _seed_legacy_generation_if_needed(
         raise
 
 
+def _validate_generation_provenance(
+    *,
+    gen_prov: Path,
+    verified_manifest: dict[str, Any],
+    gen_manifest: Path,
+) -> bytes:
+    """Validate that a generation's PROVENANCE.md exists and matches the canonical rendering of its verified manifest."""
+    if not gen_prov.is_file():
+        raise ManifestError(f"Active generation missing PROVENANCE.md: {gen_prov}")
+    expected_prov_bytes = render_provenance_markdown(verified_manifest).encode("utf-8")
+    actual_prov_bytes = gen_prov.read_bytes()
+    if actual_prov_bytes != expected_prov_bytes:
+        raise ManifestError(
+            f"Active generation PROVENANCE.md at {gen_prov} does not match verified manifest "
+            f"{gen_manifest} (stale or tampered provenance); refusing to publish tracked mirrors."
+        )
+    return actual_prov_bytes
+
+
 def _sync_canonical_mirrors_from_gen_locked(
     *,
     gen_dir: Path,
@@ -1474,25 +1752,48 @@ def _sync_canonical_mirrors_from_gen_locked(
     prov_abs: Path,
     snapshots_dir: Path,
     sync_manifest_and_prov: bool = True,
+    verified_manifest: dict[str, Any] | None = None,
 ) -> None:
     """Restore tracked canonical mirrors (`source_manifest.json`, `PROVENANCE.md`) and `raw` link from a verified active generation."""
+    # Pre-flight path & provenance checks BEFORE mutating either tracked mirror or `raw_abs`
+    if not raw_abs.is_symlink() and raw_abs.exists() and not raw_abs.is_dir():
+        raise ManifestError(
+            f"Canonical raw path obstruction: {raw_abs} is occupied by a non-directory file; "
+            "refusing to modify tracked mirrors or overwrite the existing file."
+        )
     if sync_manifest_and_prov:
+        if not manifest_abs.is_symlink() and manifest_abs.exists() and manifest_abs.is_dir():
+            raise ManifestError(
+                f"Canonical manifest path obstruction: {manifest_abs} is a directory; refusing to modify mirrors."
+            )
+        if not prov_abs.is_symlink() and prov_abs.exists() and prov_abs.is_dir():
+            raise ManifestError(
+                f"Canonical provenance path obstruction: {prov_abs} is a directory; refusing to modify mirrors."
+            )
         src_manifest = gen_dir / "source_manifest.json"
         src_prov = gen_dir / "PROVENANCE.md"
         if not src_manifest.is_file():
             raise ManifestError(f"Active generation missing source_manifest.json: {src_manifest}")
-        if not src_prov.is_file():
-            raise ManifestError(f"Active generation missing PROVENANCE.md: {src_prov}")
+        if verified_manifest is None:
+            verified_manifest = validate_manifest_structure(
+                _json_loads_strict(src_manifest.read_text(encoding="utf-8"))
+            )
+        src_prov_bytes = _validate_generation_provenance(
+            gen_prov=src_prov,
+            verified_manifest=verified_manifest,
+            gen_manifest=src_manifest,
+        )
+        src_manifest_bytes = src_manifest.read_bytes()
         if (
             manifest_abs.is_symlink()
             or not manifest_abs.is_file()
-            or manifest_abs.read_bytes() != src_manifest.read_bytes()
+            or manifest_abs.read_bytes() != src_manifest_bytes
         ):
             _atomic_copy_file(src_manifest, manifest_abs)
         if (
             prov_abs.is_symlink()
             or not prov_abs.is_file()
-            or prov_abs.read_bytes() != src_prov.read_bytes()
+            or prov_abs.read_bytes() != src_prov_bytes
         ):
             _atomic_copy_file(src_prov, prov_abs)
 
@@ -1509,6 +1810,10 @@ def _sync_canonical_mirrors_from_gen_locked(
         os.replace(raw_abs, retired)
         _atomic_symlink_replace(desired_rel, raw_abs)
         _fsync_dir(snapshots_dir)
+    else:
+        raise ManifestError(
+            f"Canonical raw path obstruction: {raw_abs} is not a directory or symlink."
+        )
 
 
 def recover_canonical_mirrors(
@@ -1518,12 +1823,13 @@ def recover_canonical_mirrors(
     """Offline, idempotent recovery: verify the active canonical generation and restore tracked mirrors under the canonical writer lock."""
     raw_abs = _norm_abs_path(raw_dir)
     manifest_abs = _norm_abs_path(manifest_path)
+    prov_abs = _custom_provenance_path(manifest_abs)
+    _reject_paths_inside_snapshot_store(raw_dir, manifest_path, raw_abs, manifest_abs, prov_abs)
     if not _is_canonical_snapshot_layout(raw_abs, manifest_abs):
         raise ManifestError(
             f"Canonical mirror recovery applies only to canonical <data_root>/raw + <data_root>/source_manifest.json layouts "
             f"(got raw_dir={raw_abs}, manifest={manifest_abs})."
         )
-    prov_abs = _custom_provenance_path(manifest_abs)
     snapshots_dir = manifest_abs.parent / SNAPSHOTS_DIR_NAME
     current_link = snapshots_dir / CURRENT_LINK_NAME
 
@@ -1547,14 +1853,17 @@ def recover_canonical_mirrors(
         gen_raw = gen_dir / "raw"
         gen_manifest = gen_dir / "source_manifest.json"
         gen_prov = gen_dir / "PROVENANCE.md"
-        if not gen_prov.is_file():
-            raise ManifestError(f"Active canonical generation missing PROVENANCE.md: {gen_prov}")
 
-        # Fail-closed verification of the active generation BEFORE writing any tracked mirror
+        # Fail-closed verification of the active generation AND its provenance BEFORE writing any tracked mirror
         verified_manifest = verify_raw_sources(
             raw_dir=gen_raw,
             manifest_path=gen_manifest,
             _already_resolved=True,
+        )
+        _validate_generation_provenance(
+            gen_prov=gen_prov,
+            verified_manifest=verified_manifest,
+            gen_manifest=gen_manifest,
         )
         _sync_canonical_mirrors_from_gen_locked(
             gen_dir=gen_dir,
@@ -1563,6 +1872,7 @@ def recover_canonical_mirrors(
             prov_abs=prov_abs,
             snapshots_dir=snapshots_dir,
             sync_manifest_and_prov=True,
+            verified_manifest=verified_manifest,
         )
         # Re-verify the restored tracked manifest directly against the verified active extracts
         verify_raw_sources(
@@ -1671,6 +1981,7 @@ def _publish_explicit_paths_locked(
     manifest_abs: Path,
     prov_abs: Path,
     write_manifest: bool,
+    custom_store: Path | None = None,
     on_promote_step: Callable[[str], None] | None = None,
 ) -> Path:
     """Publish a verified snapshot for an explicit non-canonical `(raw_dir, manifest)` pair through ONE atomic commit point.
@@ -1683,7 +1994,8 @@ def _publish_explicit_paths_locked(
     manifest_abs.parent.mkdir(parents=True, exist_ok=True)
     prov_abs.parent.mkdir(parents=True, exist_ok=True)
 
-    custom_store = _custom_snapshot_store_dir(raw_abs, manifest_abs)
+    if custom_store is None:
+        custom_store = _custom_snapshot_store_dir(raw_abs, manifest_abs)
     current_link = custom_store / CURRENT_LINK_NAME
     custom_store.mkdir(parents=True, exist_ok=True)
     owner_payload = json.dumps(
@@ -1726,6 +2038,10 @@ def _publish_explicit_paths_locked(
                 if retired.exists() and not src_dir.exists():
                     os.replace(retired, src_dir)
                 raise
+        else:
+            raise ManifestError(
+                f"Raw path obstruction: {src_dir} is occupied by a non-directory file; refusing to overwrite it."
+            )
 
     def _seed_verified_explicit_generation() -> Path:
         """Seed an immutable generation in `custom_store` from the exact accepted `(raw_abs, manifest_abs)` and switch `current_link` to it."""
@@ -1742,11 +2058,12 @@ def _publish_explicit_paths_locked(
             shutil.copy2(manifest_abs, seed_manifest)
             _fsync_file(seed_manifest)
             seed_prov = seed_stage / "PROVENANCE.md"
-            if prov_abs.exists():
+            loaded = _json_loads_strict(seed_manifest.read_text(encoding="utf-8"))
+            expected_seed_prov = render_provenance_markdown(loaded).encode("utf-8")
+            if prov_abs.is_file() and prov_abs.read_bytes() == expected_seed_prov:
                 shutil.copy2(prov_abs, seed_prov)
             else:
-                loaded = _json_loads_strict(seed_manifest.read_text(encoding="utf-8"))
-                write_provenance_markdown(loaded, seed_prov)
+                seed_prov.write_bytes(expected_seed_prov)
             _fsync_file(seed_prov)
             verify_raw_sources(raw_dir=seed_raw, manifest_path=seed_manifest, _already_resolved=True)
             _fsync_dir(seed_raw)
@@ -1965,9 +2282,10 @@ def hydrate_all(
     manifest_abs = _norm_abs_path(manifest_path)
     is_canonical = _is_canonical_snapshot_layout(raw_abs, manifest_abs)
     prov_abs = _custom_provenance_path(manifest_abs)
+    _reject_paths_inside_snapshot_store(raw_dir, manifest_path, raw_abs, manifest_abs, prov_abs)
     lock_files = _hydrate_writer_lock_files(raw_abs, manifest_abs, prov_abs)
 
-    pre_snap = resolve_active_snapshot(raw_dir=raw_abs, manifest_path=manifest_abs)
+    pre_snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
     if not write_manifest and not pre_snap.manifest_path.exists():
         raise ManifestError(
             f"Pinned manifest not found at {pre_snap.manifest_path}. "
@@ -2059,14 +2377,18 @@ def hydrate_all(
 
         # Serialize ownership validation, active-pin checks, activation, and mirror updates under shared path locks
         with _snapshot_multi_lock(lock_files):
+            expected_custom_store = (
+                None if is_canonical else _resolve_existing_custom_store_for_pair(raw_dir, manifest_path)
+            )
             _validate_hydration_ownership_locked(
                 raw_abs=raw_abs,
                 manifest_abs=manifest_abs,
                 prov_abs=prov_abs,
+                expected_custom_store=expected_custom_store,
             )
             if not write_manifest:
                 # Re-resolve the active pin UNDER the writer lock so a stale default refresh can NEVER undo a newer re-pin!
-                current_snap = resolve_active_snapshot(raw_dir=raw_abs, manifest_path=manifest_abs)
+                current_snap = resolve_active_snapshot(raw_dir=raw_dir, manifest_path=manifest_path)
                 if not current_snap.manifest_path.exists():
                     raise ManifestError(f"Pinned manifest not found at {current_snap.manifest_path}")
                 try:
@@ -2083,6 +2405,7 @@ def hydrate_all(
 
                 # If the verified snapshot is already installed and passes verification, treat matching default refresh as a safe no-op
                 # (also reconciling any stale canonical mirrors or missing compatibility raw symlink from that verified active generation).
+                installed_valid = False
                 if current_snap.raw_dir.exists():
                     try:
                         verify_raw_sources(
@@ -2090,32 +2413,37 @@ def hydrate_all(
                             manifest_path=current_snap.manifest_path,
                             _already_resolved=True,
                         )
-                        if is_canonical and current_snap.generation_id is not None and current_snap.snapshots_dir is not None:
-                            _sync_canonical_mirrors_from_gen_locked(
-                                gen_dir=current_snap.manifest_path.parent,
-                                raw_abs=raw_abs,
-                                manifest_abs=manifest_abs,
-                                prov_abs=prov_abs,
-                                snapshots_dir=current_snap.snapshots_dir,
-                                sync_manifest_and_prov=True,
-                            )
-                        elif not is_canonical and current_snap.generation_id is not None and not raw_abs.exists():
-                            custom_current = _custom_snapshot_store_dir(raw_abs, manifest_abs) / CURRENT_LINK_NAME
-                            _atomic_symlink_replace(
-                                os.path.relpath(custom_current / "raw", raw_abs.parent),
-                                raw_abs,
-                            )
-                        return installed_manifest
+                        installed_valid = True
                     except ManifestError:
                         # Installed raw files are missing or corrupted; fall through to restore verified files matching pin
-                        pass
+                        installed_valid = False
+                if installed_valid:
+                    if is_canonical and current_snap.generation_id is not None and current_snap.snapshots_dir is not None:
+                        _sync_canonical_mirrors_from_gen_locked(
+                            gen_dir=current_snap.manifest_path.parent,
+                            raw_abs=raw_abs,
+                            manifest_abs=manifest_abs,
+                            prov_abs=prov_abs,
+                            snapshots_dir=current_snap.snapshots_dir,
+                            sync_manifest_and_prov=True,
+                            verified_manifest=installed_manifest,
+                        )
+                    elif not is_canonical and current_snap.generation_id is not None and not raw_abs.exists():
+                        assert expected_custom_store is not None
+                        custom_current = expected_custom_store / CURRENT_LINK_NAME
+                        _atomic_symlink_replace(
+                            os.path.relpath(custom_current / "raw", raw_abs.parent),
+                            raw_abs,
+                        )
+                    return installed_manifest
 
                 # Restore missing/damaged raw files matching the verified pin
                 shutil.copy2(current_snap.manifest_path, stage_manifest)
-                if current_snap.provenance_path.exists():
+                expected_installed_prov = render_provenance_markdown(installed_manifest).encode("utf-8")
+                if current_snap.provenance_path.is_file() and current_snap.provenance_path.read_bytes() == expected_installed_prov:
                     shutil.copy2(current_snap.provenance_path, stage_prov)
                 else:
-                    write_provenance_markdown(installed_manifest, stage_prov)
+                    stage_prov.write_bytes(expected_installed_prov)
                 if is_canonical:
                     _publish_canonical_generation_locked(
                         stage_raw=stage_raw,
@@ -2136,6 +2464,7 @@ def hydrate_all(
                         manifest_abs=manifest_abs,
                         prov_abs=prov_abs,
                         write_manifest=False,
+                        custom_store=expected_custom_store,
                         on_promote_step=on_promote_step,
                     )
                 return installed_manifest
@@ -2161,6 +2490,7 @@ def hydrate_all(
                     manifest_abs=manifest_abs,
                     prov_abs=prov_abs,
                     write_manifest=True,
+                    custom_store=expected_custom_store,
                     on_promote_step=on_promote_step,
                 )
             return candidate_manifest
