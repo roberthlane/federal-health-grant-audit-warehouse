@@ -41,9 +41,12 @@ from federal_grant_audit.sources import (
     FISCAL_YEARS,
     INSTITUTIONS,
     NIH_ACTIVITY_CODE_CATALOG_SOURCE,
+    NIH_CATALOG_SOURCE_GRANT_COOP_COUNT,
     NIH_COOP_AGREEMENT_ACTIVITY_CODES,
     NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES,
     NIH_GRANT_ACTIVITY_CODES,
+    NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES,
+    NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES,
     NIH_REPORTER_ENDPOINT,
     USASPENDING_COUNT_ENDPOINT,
     USASPENDING_ENDPOINT,
@@ -2631,17 +2634,21 @@ def test_first_canonical_migration_reader_paused_between_raw_fd_and_manifest_rea
 
 
 def test_r16_grant_reaches_comparable_cohort_and_catalog_coverage(tmp_path: Path) -> None:
-    """P1-2 regression: full source-backed NIH catalog (226 Grant/Cooperative Agreement codes verified against
-    grants.nih.gov/funding/activity-codes) admits NIH-funded R16 ($500,000) into the comparable cohort while
-    keeping RZZ in unrecognized review and N43/FI2 excluded.
+    """P1-2 regression: full source-backed NIH catalog (226 Grant/Cooperative Agreement source entries minus 1
+    intramural-only SI2 override = 225 extramural-eligible codes verified against grants.nih.gov/funding/activity-codes)
+    admits NIH-funded R16 ($500,000) into the comparable cohort while keeping RZZ in unrecognized review and N43/FI2 excluded.
     """
-    assert len(NIH_GRANT_ACTIVITY_CODES) == 137
+    assert NIH_CATALOG_SOURCE_GRANT_COOP_COUNT == 226
+    assert NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES == frozenset({"SI2"})
+    assert len(NIH_GRANT_ACTIVITY_CODES) == 136
     assert len(NIH_COOP_AGREEMENT_ACTIVITY_CODES) == 89
-    assert len(NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES) == 226
+    assert len(NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES) == 225
     assert "R16" in NIH_GRANT_ACTIVITY_CODES
+    assert "SI2" not in NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES
     assert "RZZ" not in NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES
     assert classify_reporter_instrument_scope("R16") == "COMPARABLE_GRANT_OR_COOP_INSTRUMENT"
     assert classify_reporter_instrument_scope("FI2") == "OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE"
+    assert classify_reporter_instrument_scope("SI2") == "OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE"
     assert classify_reporter_instrument_scope("RZZ") == "OUT_OF_SCOPE_INSTRUMENT_UNRECOGNIZED_REVIEW"
 
     ucsf = [i for i in INSTITUTIONS if i.slug == "ucsf"][0]
@@ -2720,7 +2727,9 @@ def test_r16_grant_reaches_comparable_cohort_and_catalog_coverage(tmp_path: Path
     assert summary["reconciliation_totals"]["comparable_nih_keys"] == 7
     assert summary["reconciliation_totals"]["nih_fy22_25_obligations_usd"] == 12500000.0
     excl = summary["comparison_scope_exclusions"]
-    assert excl["activity_code_catalog_eligible_count"] == 226
+    assert excl["activity_code_catalog_source_grant_coop_count"] == 226
+    assert excl["activity_code_catalog_intramural_overrides"] == ["SI2"]
+    assert excl["activity_code_catalog_eligible_count"] == 225
     assert excl["observed_contract_codes"] == ["N43"]
     assert excl["observed_other_instrument_codes"] == ["FI2", "RZZ"]
     assert excl["excluded_instrument_keys"] == 3
@@ -2736,5 +2745,257 @@ def test_r16_grant_reaches_comparable_cohort_and_catalog_coverage(tmp_path: Path
         assert conn.execute(
             "SELECT COUNT(*) FROM nih_out_of_comparison_scope_awards WHERE fain = 'R16GM150001'"
         ).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_custom_path_whitespace_rewritten_manifest_repin_sigkill_and_binding_guard(tmp_path: Path) -> None:
+    """Seventh-pass P0 regression: standalone alternate --manifest + missing --raw-dir -> default hydrate restores
+    Gen A ($500k) -> rewrite ONLY JSON whitespace in standalone manifest (parsed JSON identical, verify passes) ->
+    re-pin to Gen B ($575k) killed BEFORE and IMMEDIATELY AFTER `current` switch. Also verifies an already-pinned
+    reader finishes against Gen A and that the commit-point invariant guard fails closed if binding is broken.
+    """
+    seed_root = tmp_path / "seed_ws"
+    post_a = _make_mock_api_post_fn(mutate_first_nih_title="WS GEN A", override_first_nih_amount=500000.0)
+    hydrate_all(
+        raw_dir=seed_root / "raw",
+        manifest_path=seed_root / "source_manifest.json",
+        write_manifest=True,
+        post_fn=post_a,
+    )
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+    orig_manifest_obj = json.loads(seed_snap.manifest_path.read_text(encoding="utf-8"))
+    gen_a_source_sha = orig_manifest_obj["sources"][0]["sha256"]
+
+    def setup_post_restore_whitespace_manifest(subdir: str) -> tuple[Path, Path, str]:
+        c_raw = tmp_path / subdir / "custom_extracts"
+        c_man = tmp_path / subdir / "meta" / "alt_pin.json"
+        c_man.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(seed_snap.manifest_path, c_man)
+        assert not c_raw.exists()
+        # 1. Default hydrate restores matching Gen A extracts
+        hydrate_all(raw_dir=c_raw, manifest_path=c_man, write_manifest=False, post_fn=post_a)
+        assert c_man.is_file() and not c_man.is_symlink()
+        assert _run_fresh_verify_subprocess(c_raw, c_man).returncode == 0
+
+        # 2. Change ONLY JSON whitespace in the standalone manifest (compact single-line + trailing spaces)
+        before_bytes = c_man.read_bytes()
+        rewritten_text = json.dumps(orig_manifest_obj, separators=(",", ":")) + "   \n"
+        c_man.write_text(rewritten_text, encoding="utf-8")
+        assert c_man.read_bytes() != before_bytes
+        assert json.loads(c_man.read_text(encoding="utf-8")) == orig_manifest_obj
+        # Confirm verify still accepts the whitespace-rewritten standalone manifest
+        assert _run_fresh_verify_subprocess(c_raw, c_man).returncode == 0
+        return c_raw, c_man, sha256_file(c_man)
+
+    # --- Case 1: SIGKILL BEFORE `current` switch -> fresh reader sees complete Gen A ($500k) ---
+    raw_before, man_before, man_before_sha = setup_post_restore_whitespace_manifest("ws_before")
+    k_before = _spawn_custom_sigkill_repin(
+        tmp_path,
+        tag="ws_before",
+        custom_raw=raw_before,
+        custom_manifest=man_before,
+        new_first_amount=575000.0,
+        new_title="WS GEN B",
+        kill_step="before_activation_switch",
+    )
+    assert k_before.returncode == -signal.SIGKILL
+    res_before = _run_fresh_verify_subprocess(raw_before, man_before)
+    assert res_before.returncode == 0, res_before.stderr
+    assert sha256_file(man_before) == man_before_sha
+    conn_a, seen_a = build_warehouse(raw_dir=raw_before, manifest_path=man_before, db_path=tmp_path / "ws_a.duckdb")
+    try:
+        assert seen_a["sources"][0]["sha256"] == gen_a_source_sha
+        amt_a = conn_a.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_a) == 500000.0
+    finally:
+        conn_a.close()
+
+    # --- Case 2: SIGKILL IMMEDIATELY AFTER `current` switch + concurrent already-pinned Gen A reader ---
+    raw_after, man_after, _ = setup_post_restore_whitespace_manifest("ws_after")
+
+    reader_verified = threading.Event()
+    release_reader = threading.Event()
+    reader_out: dict[str, object] = {}
+
+    def run_pinned_gen_a_reader() -> None:
+        try:
+            def on_ver(snap, m_seen) -> None:
+                reader_out["verified_sha"] = m_seen["sources"][0]["sha256"]
+                reader_verified.set()
+                assert release_reader.wait(timeout=15.0)
+
+            conn, m_ret = build_warehouse(
+                raw_dir=raw_after,
+                manifest_path=man_after,
+                db_path=tmp_path / "ws_pinned_reader_a.duckdb",
+                on_verified_snapshot=on_ver,
+            )
+            try:
+                amt = conn.execute(
+                    "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+                ).fetchone()[0]
+                reader_out["returned_sha"] = m_ret["sources"][0]["sha256"]
+                reader_out["amt"] = float(amt)
+            finally:
+                conn.close()
+        except BaseException as exc:  # pragma: no cover
+            reader_out["error"] = exc
+
+    t_reader = threading.Thread(target=run_pinned_gen_a_reader)
+    t_reader.start()
+    assert reader_verified.wait(timeout=10.0)
+
+    k_after = _spawn_custom_sigkill_repin(
+        tmp_path,
+        tag="ws_after",
+        custom_raw=raw_after,
+        custom_manifest=man_after,
+        new_first_amount=575000.0,
+        new_title="WS GEN B",
+        kill_step="after_current_switch",
+    )
+    assert k_after.returncode == -signal.SIGKILL
+
+    # Fresh CLI verify & build_warehouse MUST immediately see complete Gen B ($575,000) with ZERO byte-size mismatch!
+    res_after = _run_fresh_verify_subprocess(raw_after, man_after)
+    assert res_after.returncode == 0, res_after.stderr
+    conn_b, seen_b = build_warehouse(raw_dir=raw_after, manifest_path=man_after, db_path=tmp_path / "ws_b.duckdb")
+    try:
+        assert seen_b["sources"][0]["sha256"] != gen_a_source_sha
+        amt_b = conn_b.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_b) == 575000.0
+    finally:
+        conn_b.close()
+
+    # Already-pinned Gen A reader MUST still finish cleanly against Gen A ($500,000)!
+    release_reader.set()
+    t_reader.join(timeout=15.0)
+    assert "error" not in reader_out, f"Pinned Gen A reader failed: {reader_out.get('error')}"
+    assert reader_out["returned_sha"] == gen_a_source_sha
+    assert reader_out["amt"] == 500000.0
+
+    # --- Case 3: Hard commit-point invariant guard refuses to advance `current` if manifest is unbound ---
+    raw_guard, man_guard, _ = setup_post_restore_whitespace_manifest("ws_guard")
+    standalone_a_bytes = man_guard.read_bytes()
+    post_b = _make_mock_api_post_fn(mutate_first_nih_title="WS GUARD B", override_first_nih_amount=575000.0)
+
+    def unbind_manifest_before_switch(step: str) -> None:
+        if step == "before_activation_switch":
+            # Simulate out-of-band unbinding of manifest_abs right before `current` switch
+            man_guard.unlink()
+            man_guard.write_bytes(standalone_a_bytes)
+
+    with pytest.raises(ManifestError, match="not both bound to the commit point"):
+        hydrate_all(
+            raw_dir=raw_guard,
+            manifest_path=man_guard,
+            write_manifest=True,
+            post_fn=post_b,
+            on_promote_step=unbind_manifest_before_switch,
+        )
+    # Previous Gen A ($500,000) MUST remain untouched and verifiable!
+    assert _run_fresh_verify_subprocess(raw_guard, man_guard).returncode == 0
+    conn_g, seen_g = build_warehouse(raw_dir=raw_guard, manifest_path=man_guard, db_path=tmp_path / "ws_guard_a.duckdb")
+    try:
+        assert seen_g["sources"][0]["sha256"] == gen_a_source_sha
+        amt_g = conn_g.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_g) == 500000.0
+    finally:
+        conn_g.close()
+
+    # Missing unrelated alternate manifest still fails closed
+    res_missing = _run_fresh_verify_subprocess(raw_after, tmp_path / "ws_after" / "meta" / "missing_unrelated.json")
+    assert res_missing.returncode != 0
+    assert "Manifest not found" in (res_missing.stderr + res_missing.stdout)
+
+
+def test_si2_intramural_only_excluded_from_comparable_ledger_and_conserved(tmp_path: Path) -> None:
+    """Seventh-pass P1 regression: SI2 is labeled Grant on NIH's detail page but explicitly restricted to
+    intramural-only ('No extramural award can be issued using this activity code'). Confirm SI2 ($500,000)
+    is excluded into OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE, never enters the comparable NIH ledger, and
+    conserves $0.00 across all 13 SQL controls alongside R16 inclusion.
+    """
+    assert "SI2" in NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES
+    assert "SI2" in NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES
+    assert "SI2" not in NIH_GRANT_ACTIVITY_CODES
+    assert "SI2" not in NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES
+    assert classify_reporter_instrument_scope("SI2") == "OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE"
+
+    umich = [i for i in INSTITUTIONS if i.slug == "umich"][0]
+    extra_rows = [
+        {
+            "appl_id": 940001,
+            "core_project_num": "SI2CA150001",
+            "project_num": "1SI2CA150001-01",
+            "activity_code": "SI2",
+            "fiscal_year": 2022,
+            "award_amount": 500000.0,
+            "direct_cost_amt": 500000.0,
+            "indirect_cost_amt": 0.0,
+            "organization": {"org_name": umich.nih_org_name, "primary_uei": umich.uei, "dept_type": "MEDICINE"},
+            "agency_ic_admin": {"code": "CA", "abbreviation": "NCI", "name": "NCI"},
+            "agency_ic_fundings": [{"code": "CA", "abbreviation": "NCI", "name": "NCI", "fy": 2022, "total_cost": 500000.0}],
+            "project_title": "Intramural Clinical Scholar Research Award (SI2)",
+        }
+    ]
+    raw_dir = tmp_path / "si2_pipe" / "raw"
+    manifest_path = tmp_path / "si2_pipe" / "source_manifest.json"
+    art_dir = tmp_path / "si2_pipe" / "artifacts"
+    db_path = tmp_path / "si2_pipe" / "si2.duckdb"
+    hydrate_all(
+        raw_dir=raw_dir,
+        manifest_path=manifest_path,
+        write_manifest=True,
+        post_fn=_make_mock_api_post_fn(extra_nih_rows_by_slug={"umich": extra_rows}),
+    )
+    summary = run_pipeline(raw_dir=raw_dir, manifest_path=manifest_path, db_path=db_path, artifacts_dir=art_dir)
+    assert summary["warehouse_scale"]["sql_tests_passed"] == summary["warehouse_scale"]["sql_tests_total"] == 13
+
+    # SI2 MUST contribute $0 to comparable NIH obligations (stays at $12,000,000 baseline / 6 keys)
+    assert summary["reconciliation_totals"]["comparable_nih_keys"] == 6
+    assert summary["reconciliation_totals"]["nih_fy22_25_obligations_usd"] == 12000000.0
+
+    excl = summary["comparison_scope_exclusions"]
+    assert excl["activity_code_catalog_source_grant_coop_count"] == 226
+    assert excl["activity_code_catalog_intramural_overrides"] == ["SI2"]
+    assert excl["activity_code_catalog_eligible_count"] == 225
+    assert excl["full_in_cohort_nih_obligations_usd"] == 12500000.0
+    assert excl["excluded_instrument_keys"] == 1
+    assert excl["excluded_instrument_obligations_usd"] == 500000.0
+    assert excl["excluded_other_instrument_keys"] == 1
+    assert excl["excluded_other_instrument_obligations_usd"] == 500000.0
+    assert excl["observed_other_instrument_codes"] == ["SI2"]
+    assert excl["observed_raw_nih_distinct_activity_codes"] == 2
+    assert excl["observed_comparable_nih_distinct_activity_codes"] == 1
+
+    # Confirm directly in DuckDB: zero presence in comparable mart, full $500k in exclusion table
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM mart_grant_reconciliation WHERE fain = 'SI2CA150001'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM fct_nih_comparable_award_fy22_25 WHERE fain = 'SI2CA150001'"
+        ).fetchone()[0] == 0
+        si2_excl = conn.execute(
+            """
+            SELECT activity_code, comparison_scope, exclusion_category, nih_fy22_25_award_amount
+            FROM nih_out_of_comparison_scope_awards
+            WHERE fain = 'SI2CA150001'
+            """
+        ).fetchone()
+        assert si2_excl == (
+            "SI2",
+            "OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE",
+            "OUT_OF_SCOPE_INSTRUMENT",
+            500000.0,
+        )
     finally:
         conn.close()

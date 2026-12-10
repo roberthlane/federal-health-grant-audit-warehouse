@@ -17,7 +17,9 @@ from .sources import (
     NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE,
     NIH_ACTIVITY_CODE_CATALOG_SOURCE,
     NIH_ACTIVITY_CODE_CATALOG_VERSION,
+    NIH_CATALOG_SOURCE_GRANT_COOP_COUNT,
     NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES,
+    NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES,
 )
 from .warehouse import (
     AGED_ZERO_OUTLAY_START_CUTOFF,
@@ -1097,6 +1099,26 @@ def export_audit_artifacts(
     excl_total_keys = len(scope_excl_rows)
     excl_total_usd = round(inst_excl_usd + non_nih_ag_usd + mixed_unk_usd, 2)
 
+    observed_raw_nih_distinct_activity_codes = int(
+        conn.execute(
+            """
+            SELECT COUNT(DISTINCT UPPER(TRIM(COALESCE(activity_code, ''))))
+            FROM raw_nih_projects
+            WHERE TRIM(COALESCE(activity_code, '')) <> ''
+            """
+        ).fetchone()[0]
+    )
+    observed_comparable_nih_distinct_activity_codes = int(
+        conn.execute(
+            """
+            SELECT COUNT(DISTINCT UPPER(TRIM(COALESCE(activity_code, ''))))
+            FROM stg_nih_projects
+            WHERE comparison_scope = 'COMPARABLE_NIH_GRANT_OR_COOP'
+              AND TRIM(COALESCE(activity_code, '')) <> ''
+            """
+        ).fetchone()[0]
+    )
+
     # Comparable grant/coop totals & buckets
     tot = conn.execute(
         """
@@ -1405,7 +1427,11 @@ def export_audit_artifacts(
             "activity_code_catalog_source": NIH_ACTIVITY_CODE_CATALOG_SOURCE,
             "activity_code_catalog_version": NIH_ACTIVITY_CODE_CATALOG_VERSION,
             "activity_code_catalog_http_date": NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE,
+            "activity_code_catalog_source_grant_coop_count": NIH_CATALOG_SOURCE_GRANT_COOP_COUNT,
+            "activity_code_catalog_intramural_overrides": sorted(NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES),
             "activity_code_catalog_eligible_count": len(NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES),
+            "observed_raw_nih_distinct_activity_codes": observed_raw_nih_distinct_activity_codes,
+            "observed_comparable_nih_distinct_activity_codes": observed_comparable_nih_distinct_activity_codes,
             "activity_code_catalog_coverage_note": NIH_ACTIVITY_CODE_CATALOG_COVERAGE_NOTE,
             "instrument_exclusion_summary_label": inst_summary_plain,
             "observed_contract_codes": observed_contract_codes,

@@ -114,8 +114,8 @@ def classify_reporter_instrument_scope(activity_code: str | None) -> str:
     - Blank/missing activity code -> OUT_OF_SCOPE_INSTRUMENT_UNKNOWN
     - Documented NIH R&D contracts (N01, N02, N43, N44) -> OUT_OF_SCOPE_INSTRUMENT_CONTRACT
     - Documented NIH Other Transactions (OT1, OT2, OT3) -> OUT_OF_SCOPE_INSTRUMENT_OT
-    - Documented NIH grant & cooperative-agreement assistance codes -> COMPARABLE_GRANT_OR_COOP_INSTRUMENT
-    - Documented non-assistance mechanisms (intramural Z*, loan repayment L*, IAA Y*, X*) -> OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE
+    - Documented NIH extramural grant & cooperative-agreement assistance codes -> COMPARABLE_GRANT_OR_COOP_INSTRUMENT
+    - Documented non-assistance & intramural-only mechanisms (SI2, FI2, Z*, loan repayment L*, IAA Y*, X*) -> OUT_OF_SCOPE_INSTRUMENT_NON_ASSISTANCE
     - Any unrecognized code (e.g. RZZ) -> OUT_OF_SCOPE_INSTRUMENT_UNRECOGNIZED_REVIEW (never admitted to comparable cohort)
     """
     code = _norm_upper(activity_code)

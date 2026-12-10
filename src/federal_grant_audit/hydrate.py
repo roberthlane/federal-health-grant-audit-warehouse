@@ -401,15 +401,19 @@ def open_pinned_snapshot(
             if raw_dir_fd is not None:
                 try:
                     fd_st = os.fstat(raw_dir_fd)
-                    cur_st = os.stat(str(snap.raw_dir))
-                    if (fd_st.st_dev, fd_st.st_ino) != (cur_st.st_dev, cur_st.st_ino):
+                    cur_st = os.stat(str(raw_dir))
+                    snap_st = os.stat(str(snap.raw_dir))
+                    if (fd_st.st_dev, fd_st.st_ino) != (cur_st.st_dev, cur_st.st_ino) or (
+                        fd_st.st_dev,
+                        fd_st.st_ino,
+                    ) != (snap_st.st_dev, snap_st.st_ino):
                         raw_changed = True
                 except OSError:
                     raw_changed = True
             manifest_changed = False
             if manifest_stat_before is not None:
                 try:
-                    st_m2 = os.stat(str(snap.manifest_path))
+                    st_m2 = os.stat(str(manifest_path))
                     if (st_m2.st_dev, st_m2.st_ino, st_m2.st_mtime_ns, st_m2.st_size) != manifest_stat_before:
                         manifest_changed = True
                 except OSError:
@@ -1443,35 +1447,101 @@ def _publish_explicit_paths_locked(
                     os.replace(retired, src_dir)
                 raise
 
-    # 1. Ensure ANY previously valid custom snapshot (standalone dir+manifest OR previously default-restored
-    #    pair where raw_abs already linked through current_link while manifest_abs stayed a standalone file)
-    #    has manifest_abs, prov_abs, and raw_abs wired through `current_link` BEFORE switching `current_link` to Gen B!
+    def _seed_verified_explicit_generation() -> Path:
+        """Seed an immutable generation in `custom_store` from the exact accepted `(raw_abs, manifest_abs)` and switch `current_link` to it."""
+        seed_stage = Path(tempfile.mkdtemp(prefix=".stage_seed_", dir=custom_store))
+        try:
+            seed_raw = seed_stage / "raw"
+            seed_raw.mkdir(parents=True, exist_ok=True)
+            for src_file in sorted(raw_abs.iterdir()):
+                if src_file.is_file():
+                    dst = seed_raw / src_file.name
+                    shutil.copy2(src_file, dst)
+                    _fsync_file(dst)
+            seed_manifest = seed_stage / "source_manifest.json"
+            shutil.copy2(manifest_abs, seed_manifest)
+            _fsync_file(seed_manifest)
+            seed_prov = seed_stage / "PROVENANCE.md"
+            if prov_abs.exists():
+                shutil.copy2(prov_abs, seed_prov)
+            else:
+                loaded = _json_loads_strict(seed_manifest.read_text(encoding="utf-8"))
+                write_provenance_markdown(loaded, seed_prov)
+            _fsync_file(seed_prov)
+            verify_raw_sources(raw_dir=seed_raw, manifest_path=seed_manifest, _already_resolved=True)
+            _fsync_dir(seed_raw)
+            _fsync_dir(seed_stage)
+
+            man_sha = sha256_file(seed_manifest)[:12]
+            seed_id = f"gen_{time.time_ns()}_seed_{man_sha}"
+            seed_dir = custom_store / seed_id
+            os.replace(seed_stage, seed_dir)
+            _fsync_dir(custom_store)
+            _atomic_symlink_replace(seed_id, current_link)
+            return seed_dir
+        except BaseException:
+            if seed_stage.exists():
+                shutil.rmtree(seed_stage, ignore_errors=True)
+            raise
+
+    # 1. Enforce commit-point binding for EVERY accepted existing custom snapshot BEFORE advancing `current_link`:
+    #    covers standalone dir+manifest, post-default-restore standalone manifest (including whitespace-only or
+    #    formatting rewrites whose bytes differ from the stored copy), external symlink manifests, and crash
+    #    recovery after legacy-raw retirement.
+    had_existing_valid_snapshot = False
     if write_manifest:
-        if not current_link.is_symlink() and raw_abs.exists() and manifest_abs.exists():
-            seeded = _seed_legacy_generation_if_needed(
-                raw_dir=raw_abs,
-                manifest_path=manifest_abs,
-                prov_path=prov_abs,
-                snapshots_dir=custom_store,
-            )
-            if seeded is not None:
-                # Wire manifest_abs FIRST so resolve_active_snapshot resolves `current_link` atomically
-                # even if SIGKILL strikes immediately after retiring legacy raw_abs!
-                _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
+        if manifest_abs.exists() and not manifest_abs.is_symlink() and manifest_abs.is_dir():
+            raise ManifestError(f"Explicit manifest path {manifest_abs} is a directory and cannot be bound.")
+
+        manifest_already_bound = current_link.is_symlink() and _link_targets_path(
+            manifest_abs, current_link / "source_manifest.json"
+        )
+        if manifest_already_bound:
+            try:
+                verify_raw_sources(raw_dir=raw_abs, manifest_path=manifest_abs)
+                had_existing_valid_snapshot = True
+            except ManifestError:
+                had_existing_valid_snapshot = False
+            if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
                 _atomic_symlink_replace(rel_prov_to_current, prov_abs)
-                _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
-        elif current_link.is_symlink():
-            # E.g. after a default restore (`write_manifest=False`), `current_link` already points to verified Gen A
-            # and `raw_abs` points through `current_link/raw`, while `manifest_abs` was left as a standalone file.
-            # Wire `manifest_abs` & `prov_abs` (and repair `raw_abs` if missing from a prior crash) BEFORE flipping `current_link`!
-            active_gen = current_link.resolve(strict=True)
-            active_man = active_gen / "source_manifest.json"
-            if manifest_abs.is_file() and not _link_targets_path(manifest_abs, current_link / "source_manifest.json"):
-                if active_man.is_file() and manifest_abs.read_bytes() == active_man.read_bytes():
-                    _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
-                    if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
-                        _atomic_symlink_replace(rel_prov_to_current, prov_abs)
-            if _link_targets_path(manifest_abs, current_link / "source_manifest.json"):
+            _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
+        elif raw_abs.exists() and manifest_abs.exists():
+            try:
+                verify_raw_sources(raw_dir=raw_abs, manifest_path=manifest_abs, _already_resolved=True)
+                existing_is_valid = True
+            except ManifestError:
+                existing_is_valid = False
+
+            if existing_is_valid:
+                had_existing_valid_snapshot = True
+                reusable_current = False
+                if current_link.is_symlink():
+                    try:
+                        active_gen = current_link.resolve(strict=True)
+                        active_man = active_gen / "source_manifest.json"
+                        active_raw = active_gen / "raw"
+                        if active_man.is_file() and manifest_abs.read_bytes() == active_man.read_bytes():
+                            verify_raw_sources(
+                                raw_dir=active_raw,
+                                manifest_path=active_man,
+                                _already_resolved=True,
+                            )
+                            reusable_current = True
+                    except (OSError, ManifestError):
+                        reusable_current = False
+
+                if not reusable_current:
+                    # Preserve the exact accepted manifest bytes (including any whitespace/formatting)
+                    # and verified raw files in an immutable generation before binding `manifest_abs`.
+                    _seed_verified_explicit_generation()
+
+                if on_promote_step:
+                    on_promote_step("before_bind_existing_manifest")
+                # Wire `manifest_abs` FIRST so `resolve_active_snapshot` resolves `current_link`
+                # atomically even if SIGKILL strikes immediately after retiring legacy `raw_abs`.
+                _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
+                if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
+                    _atomic_symlink_replace(rel_prov_to_current, prov_abs)
                 _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
 
     # 2. Materialize & verify the complete immutable candidate generation inside custom_store
@@ -1505,23 +1575,39 @@ def _publish_explicit_paths_locked(
         if on_promote_step:
             on_promote_step("before_activation_switch")
 
+        # Hard commit-point invariant: NEVER advance `current_link` if a previously valid snapshot's
+        # `manifest_abs` or `raw_abs` is not bound to `current_link`. Fail before changing what readers see.
+        if write_manifest and had_existing_valid_snapshot:
+            manifest_bound = current_link.is_symlink() and _link_targets_path(
+                manifest_abs, current_link / "source_manifest.json"
+            )
+            raw_bound = current_link.is_symlink() and _link_targets_path(
+                raw_abs, current_link / "raw"
+            )
+            if not (manifest_bound and raw_bound):
+                raise ManifestError(
+                    f"Refusing to advance custom snapshot pointer {current_link}: "
+                    f"existing snapshot paths are not both bound to the commit point "
+                    f"(manifest_bound={manifest_bound}, raw_bound={raw_bound}). Previous snapshot left verifiable."
+                )
+
         # 3. ONE durable atomic commit point: switch `current_link` to the verified generation!
         #    When raw_abs & manifest_abs already point through `current_link` (every re-pin from any
-        #    previously valid snapshot, including post-restore and post-standalone-seed), extracts,
-        #    manifest, and provenance switch simultaneously in this single POSIX rename(2).
+        #    previously valid snapshot, including post-restore and whitespace-rewritten manifests),
+        #    extracts, manifest, and provenance switch simultaneously in this single POSIX rename(2).
         _atomic_symlink_replace(gen_id, current_link)
 
         if on_promote_step:
             on_promote_step("after_current_switch")
 
         # Wire caller-requested explicit paths through `current_link` on brand-new creation or default restore
-        # (idempotent no-op when already wired above before the switch).
-        _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
+        # (idempotent no-op when already bound above before the switch).
         if write_manifest:
-            if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
-                _atomic_symlink_replace(rel_prov_to_current, prov_abs)
             if not _link_targets_path(manifest_abs, current_link / "source_manifest.json"):
                 _atomic_symlink_replace(rel_manifest_to_current, manifest_abs)
+            if not _link_targets_path(prov_abs, current_link / "PROVENANCE.md"):
+                _atomic_symlink_replace(rel_prov_to_current, prov_abs)
+        _retire_dir_and_symlink(raw_abs, rel_raw_to_current)
 
         if on_promote_step:
             on_promote_step("after_activation_switch")
@@ -1707,6 +1793,12 @@ def hydrate_all(
                         )
                         if is_canonical and current_snap.generation_id is not None and not raw_abs.exists():
                             _atomic_symlink_replace(f"{SNAPSHOTS_DIR_NAME}/{CURRENT_LINK_NAME}/raw", raw_abs)
+                        elif not is_canonical and current_snap.generation_id is not None and not raw_abs.exists():
+                            custom_current = _custom_snapshot_store_dir(raw_abs, manifest_abs) / CURRENT_LINK_NAME
+                            _atomic_symlink_replace(
+                                os.path.relpath(custom_current / "raw", raw_abs.parent),
+                                raw_abs,
+                            )
                         return installed_manifest
                     except ManifestError:
                         # Installed raw files are missing or corrupted; fall through to restore verified files matching pin

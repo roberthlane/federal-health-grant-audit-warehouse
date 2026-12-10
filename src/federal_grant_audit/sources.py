@@ -47,24 +47,35 @@ USASPENDING_ALLOWED_AWARD_TYPES: frozenset[str] = (
     USASPENDING_LEGACY_AWARD_TYPES | USASPENDING_DAIMS_AWARD_TYPES
 )
 
-# Versioned, source-backed NIH activity-code catalog aligned to USASpending grants & cooperative agreements (02-05, F001/F002).
+# Versioned, source-backed NIH activity-code catalog aligned to USASpending extramural grants & cooperative agreements (02-05, F001/F002).
 # Source: https://grants.nih.gov/funding/activity-codes (258 individual activity-code detail pages verified directly
-# against each page's "Funding Instrument" field on HTTP Date Thu, 10 Dec 2026 00:26:14 GMT and reconciled against
-# all 92 historical activity codes in the pinned FY22-25 cohort: 89/89 comparable codes in Grant/Cooperative Agreements,
-# plus N01/N02 R&D contracts and OT2 Other Transactions).
+# against both each page's "Funding Instrument" field and its body text for intramural-only restrictions on HTTP Date
+# Thu, 10 Dec 2026 01:00:18 GMT): 226 source entries are labeled Grant (137) or Cooperative Agreements (89); 1 entry
+# (SI2) carries an explicit intramural-only restriction ("No extramural award can be issued using this activity code")
+# and is excluded, leaving 225 eligible extramural assistance codes (136 Grant + 89 Cooperative Agreements).
+# Across the pinned FY22-25 snapshot, raw NIH rows span 92 distinct activity codes and the comparable NIH cohort
+# spans 85 distinct activity codes (all 85/85 in the 225-code eligible catalog; the other 7 raw codes are excluded
+# N01/N02/OT2 instruments, Duluth-quarantined R15, and CDC-only R49/T42/U48).
 NIH_ACTIVITY_CODE_CATALOG_SOURCE = "https://grants.nih.gov/funding/activity-codes"
 NIH_ACTIVITY_CODE_CATALOG_VERSION = "2026-12-10"
-NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE = "Thu, 10 Dec 2026 00:26:14 GMT"
+NIH_ACTIVITY_CODE_CATALOG_HTTP_DATE = "Thu, 10 Dec 2026 01:00:18 GMT"
+NIH_CATALOG_SOURCE_GRANT_COOP_COUNT = 226
+NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES: frozenset[str] = frozenset({"SI2"})
 NIH_ACTIVITY_CODE_CATALOG_COVERAGE_NOTE = (
     "Verified directly against all 258 code detail pages at https://grants.nih.gov/funding/activity-codes "
-    "(HTTP Date Thu, 10 Dec 2026 00:26:14 GMT): 137 Grant codes + 89 Cooperative Agreements codes = 226 eligible "
-    "assistance codes (including R16 and all 89 comparable codes observed in the pinned FY22-25 cohort); 6 Loan "
-    "Repayment Contract codes (L30-L70), OT2/FI2/X01/X02 Other codes, and supplemental R&D contract (N01/N02/N43/N44), "
-    "OT (OT1/OT3), and intramural/IAA (Z*/Y*) codes are excluded; 22 unspecified/non-HHS catalog codes and genuinely "
-    "unknown codes (e.g., RZZ) are routed to explicit review."
+    "(HTTP Date Thu, 10 Dec 2026 01:00:18 GMT): 226 source entries are labeled Grant (137) or Cooperative Agreements "
+    "(89), from which 1 explicit intramural-only override (SI2: 'No extramural award can be issued using this activity "
+    "code') is excluded, leaving 225 eligible extramural assistance codes (136 Grant codes including R16 + 89 "
+    "Cooperative Agreements codes; FM1, K22, and TU2 were checked and retain extramural institutional grant eligibility). "
+    "In the pinned FY22-25 snapshot, all 85 distinct activity codes in the comparable NIH cohort (out of 92 distinct "
+    "activity codes across all raw NIH rows) fall within the 225-code catalog. SI2, FI2, 6 Loan Repayment Contract "
+    "codes (L30-L70), OT2/X01/X02 Other codes, and supplemental R&D contract (N01/N02/N43/N44), OT (OT1/OT3), and "
+    "intramural/IAA (Z*/Y*) codes are excluded; 22 unspecified/non-HHS catalog codes and genuinely unknown codes "
+    "(e.g., RZZ) are routed to explicit review."
 )
 
-# All 137 codes whose official NIH detail page lists Funding Instrument = "Grant".
+# All 136 extramural-eligible codes whose official NIH detail page lists Funding Instrument = "Grant"
+# (137 Grant-labeled source entries minus 1 explicit intramural-only override: SI2).
 NIH_GRANT_ACTIVITY_CODES: frozenset[str] = frozenset(
     {
         "C06",
@@ -189,7 +200,6 @@ NIH_GRANT_ACTIVITY_CODES: frozenset[str] = frozenset(
         "SC1",
         "SC2",
         "SC3",
-        "SI2",
         "T01",
         "T02",
         "T09",
@@ -302,7 +312,8 @@ NIH_COOP_AGREEMENT_ACTIVITY_CODES: frozenset[str] = frozenset(
     }
 )
 
-# Combined 226 eligible NIH Grant and Cooperative Agreement assistance codes.
+# Combined 225 extramural-eligible NIH Grant (136) and Cooperative Agreement (89) assistance codes
+# (226 Grant/Cooperative Agreements source entries minus SI2 intramural-only override).
 NIH_ELIGIBLE_GRANT_COOP_ACTIVITY_CODES: frozenset[str] = (
     NIH_GRANT_ACTIVITY_CODES | NIH_COOP_AGREEMENT_ACTIVITY_CODES
 )
@@ -313,33 +324,37 @@ NIH_CONTRACT_ACTIVITY_CODES: frozenset[str] = frozenset({"N01", "N02", "N43", "N
 # Documented NIH Other Transaction (OT) authority activity codes (outside assistance grants/coops).
 NIH_OTHER_TRANSACTION_ACTIVITY_CODES: frozenset[str] = frozenset({"OT1", "OT2", "OT3"})
 
-# Documented NIH non-assistance mechanisms (Loan Repayment Contracts L30-L70, Intramural FI2/Z*,
-# Resource Access / Preapplication X01/X02, and Interagency Agreements Y*).
-NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES: frozenset[str] = frozenset(
-    {
-        "FI2",
-        "L30",
-        "L32",
-        "L40",
-        "L50",
-        "L60",
-        "L70",
-        "X01",
-        "X02",
-        "Y01",
-        "Y02",
-        "Y1",
-        "Z01",
-        "Z99",
-        "ZIA",
-        "ZIB",
-        "ZIC",
-        "ZID",
-        "ZIE",
-        "ZIF",
-        "ZIG",
-        "ZIH",
-    }
+# Documented NIH non-assistance & intramural-only mechanisms (intramural-only Grant override SI2,
+# Intramural FI2/Z*, Loan Repayment Contracts L30-L70, Resource Access / Preapplication X01/X02,
+# and Interagency Agreements Y*).
+NIH_NON_ASSISTANCE_OTHER_ACTIVITY_CODES: frozenset[str] = (
+    NIH_INTRAMURAL_ONLY_GRANT_OVERRIDES
+    | frozenset(
+        {
+            "FI2",
+            "L30",
+            "L32",
+            "L40",
+            "L50",
+            "L60",
+            "L70",
+            "X01",
+            "X02",
+            "Y01",
+            "Y02",
+            "Y1",
+            "Z01",
+            "Z99",
+            "ZIA",
+            "ZIB",
+            "ZIC",
+            "ZID",
+            "ZIE",
+            "ZIF",
+            "ZIG",
+            "ZIH",
+        }
+    )
 )
 
 # Documented NIH Institute/Center (IC) codes in NIH RePORTER API v2 (27 NIH ICs + Office of the Director
