@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -163,11 +164,185 @@ class ManifestError(ValueError):
 
 
 _PROCESS_LOCKS_GUARD = threading.Lock()
-_PROCESS_LOCKS: dict[Path, threading.Lock] = {}
+_PROCESS_LOCKS: dict[str, threading.Lock] = {}
+_DARWIN_PC_CASE_SENSITIVE = 11
+_DARWIN_O_SYMLINK = getattr(os, "O_SYMLINK", 0x200000)
+
+
+def _nearest_existing_dir(path: Path) -> Path:
+    cur = Path(os.path.abspath(str(path)))
+    while True:
+        if cur.is_dir():
+            return cur
+        if cur.parent == cur:
+            return cur
+        cur = cur.parent
+
+
+def _is_path_case_insensitive(path: Path) -> bool:
+    """Detect whether the filesystem/directory containing `path` resolves entry names case-insensitively."""
+    if os.name == "nt":
+        return True
+    existing_dir = _nearest_existing_dir(path)
+    if sys.platform == "darwin":
+        try:
+            pc = os.pathconf(str(existing_dir), _DARWIN_PC_CASE_SENSITIVE)
+            if pc == 0:
+                return True
+            if pc == 1:
+                return False
+        except OSError:
+            pass
+    # Cross-platform read-only fallback via same-device lstat case-swap probe
+    try:
+        base_st = os.lstat(existing_dir)
+    except OSError:
+        return False
+    base_dev = base_st.st_dev
+    cur = existing_dir
+    while True:
+        name = cur.name
+        if name and any(ch.isascii() and ch.isalpha() for ch in name):
+            swapped = name.swapcase()
+            if swapped != name:
+                alt = cur.parent / swapped
+                try:
+                    st1 = os.lstat(cur)
+                    if st1.st_dev != base_dev:
+                        break
+                    st2 = os.lstat(alt)
+                    if st2.st_dev == st1.st_dev:
+                        return st2.st_ino == st1.st_ino
+                except FileNotFoundError:
+                    return False
+                except OSError:
+                    pass
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    try:
+        with os.scandir(existing_dir) as it:
+            for entry in it:
+                name = entry.name
+                if not any(ch.isascii() and ch.isalpha() for ch in name):
+                    continue
+                swapped = name.swapcase()
+                if swapped == name:
+                    continue
+                try:
+                    st1 = os.lstat(entry.path)
+                    st2 = os.lstat(existing_dir / swapped)
+                    if st2.st_dev == st1.st_dev:
+                        return st2.st_ino == st1.st_ino
+                except FileNotFoundError:
+                    return False
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return False
+
+
+def _darwin_f_getpath(path: Path, *, follow_leaf_symlink: bool) -> Path | None:
+    if sys.platform != "darwin" or not hasattr(fcntl, "F_GETPATH"):
+        return None
+    flags = os.O_RDONLY if follow_leaf_symlink else (os.O_RDONLY | _DARWIN_O_SYMLINK)
+    try:
+        fd = os.open(str(path), flags)
+    except OSError:
+        return None
+    try:
+        raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\x00" * 1024)
+        text = raw.split(b"\x00", 1)[0].decode("utf-8", errors="surrogateescape")
+        return Path(text) if text else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _canonicalize_existing_entry_name(parent_dir: Path, leaf_name: str) -> str:
+    """Return the exact on-disk spelling of `parent_dir / leaf_name` (without dereferencing a leaf symlink) if it exists."""
+    candidate = parent_dir / leaf_name
+    try:
+        target_st = os.lstat(candidate)
+    except OSError:
+        return leaf_name
+    try:
+        with os.scandir(parent_dir) as it:
+            for entry in it:
+                try:
+                    ent_st = os.lstat(entry.path)
+                except OSError:
+                    continue
+                if ent_st.st_dev == target_st.st_dev and ent_st.st_ino == target_st.st_ino:
+                    return entry.name
+    except OSError:
+        pass
+    return leaf_name
+
+
+def _canonicalize_existing_dir(dir_path: Path) -> Path:
+    """Resolve symlinks AND (on case-insensitive filesystems) exact on-disk case spelling for an existing directory."""
+    real_dir = Path(os.path.realpath(str(dir_path)))
+    if not _is_path_case_insensitive(real_dir):
+        return real_dir
+    gp = _darwin_f_getpath(real_dir, follow_leaf_symlink=True)
+    if gp is not None:
+        return gp
+    cur = Path(real_dir.anchor) if real_dir.anchor else Path("/")
+    for part in real_dir.parts[1:]:
+        cur = cur / _canonicalize_existing_entry_name(cur, part)
+    return cur
+
+
+def _norm_abs_path(path: Path) -> Path:
+    """Resolve existing ancestor symlinks AND (on case-insensitive filesystems) exact on-disk spellings for existing ancestors and leaf without dereferencing a leaf symlink."""
+    abs_p = Path(os.path.abspath(str(path)))
+    if abs_p.parent == abs_p:
+        return abs_p
+    if not _is_path_case_insensitive(abs_p):
+        return Path(os.path.realpath(str(abs_p.parent))) / abs_p.name
+
+    gp = _darwin_f_getpath(abs_p, follow_leaf_symlink=False)
+    if gp is not None:
+        return gp
+
+    trailing: list[str] = [abs_p.name]
+    cur = abs_p.parent
+    while not cur.is_dir() and cur.parent != cur:
+        trailing.append(cur.name)
+        cur = cur.parent
+    canon = _canonicalize_existing_dir(cur) if cur.is_dir() else Path(os.path.realpath(str(cur)))
+    for part in reversed(trailing):
+        if canon.is_dir():
+            part = _canonicalize_existing_entry_name(canon, part)
+        canon = canon / part
+    return canon
+
+
+def _path_identity_key(path: Path) -> str:
+    """Filesystem-aware identity key: casefolded on case-insensitive volumes, exact case on case-sensitive volumes."""
+    norm = _norm_abs_path(path)
+    s = str(norm)
+    return s.casefold() if _is_path_case_insensitive(norm) else s
+
+
+def _path_names_equal(a: str, b: str, *, case_insensitive: bool) -> bool:
+    return a.casefold() == b.casefold() if case_insensitive else a == b
+
+
+def _paths_equal(a: Path, b: Path, *, case_insensitive: bool | None = None) -> bool:
+    na = _norm_abs_path(a)
+    nb = _norm_abs_path(b)
+    ci = _is_path_case_insensitive(na) if case_insensitive is None else case_insensitive
+    if ci:
+        return str(na).casefold() == str(nb).casefold()
+    return na == nb
 
 
 def _get_thread_lock(lock_file: Path) -> threading.Lock:
-    key = Path(os.path.abspath(str(lock_file)))
+    key = _path_identity_key(lock_file)
     with _PROCESS_LOCKS_GUARD:
         lock = _PROCESS_LOCKS.get(key)
         if lock is None:
@@ -195,39 +370,39 @@ def _snapshot_writer_lock(lock_file: Path) -> Iterator[None]:
 
 @contextmanager
 def _snapshot_multi_lock(lock_files: Iterable[Path]) -> Iterator[None]:
-    """Acquire multiple writer lock files in strict lexicographically sorted path order (deadlock-free across threads & processes)."""
-    unique_sorted = sorted(
-        {_norm_abs_path(lf) for lf in lock_files},
-        key=lambda p: str(p),
-    )
+    """Acquire multiple writer lock files in strict lexicographically sorted identity-key order (deadlock-free across threads & processes)."""
+    by_key: dict[str, Path] = {}
+    for lf in lock_files:
+        norm_lf = _norm_abs_path(lf)
+        key = _path_identity_key(norm_lf)
+        by_key.setdefault(key, norm_lf)
+    unique_sorted = [by_key[k] for k in sorted(by_key)]
     with ExitStack() as stack:
         for lf in unique_sorted:
             stack.enter_context(_snapshot_writer_lock(lf))
         yield
 
 
-def _norm_abs_path(path: Path) -> Path:
-    """Resolve existing ancestor symlinks (e.g., macOS /var -> /private/var) without resolving the leaf path itself."""
-    abs_p = Path(os.path.abspath(str(path)))
-    return Path(os.path.realpath(str(abs_p.parent))) / abs_p.name
-
-
 def _path_lock_file(path_abs: Path, kind: str) -> Path:
-    """Shared lock file for any writer targeting `path_abs`, placed under `<parent>/snapshots/.locks/`."""
-    tag = sha256_bytes(str(path_abs).encode("utf-8"))[:16]
+    """Shared lock file for any writer targeting `path_abs` (or any filesystem alias of it), placed under `<parent>/snapshots/.locks/`."""
+    tag = sha256_bytes(_path_identity_key(path_abs).encode("utf-8"))[:16]
     return path_abs.parent / SNAPSHOTS_DIR_NAME / ".locks" / f"{kind}_{tag}.lock"
 
 
 def _hydrate_writer_lock_files(raw_abs: Path, manifest_abs: Path, prov_abs: Path) -> list[Path]:
-    """Lock set shared by any writers targeting the same manifest, provenance, raw directory, or canonical store."""
+    """Lock set shared by any writers targeting the same manifest, provenance, raw directory, or canonical store (including case aliases on case-insensitive volumes)."""
+    man_ci = _is_path_case_insensitive(manifest_abs)
+    raw_ci = _is_path_case_insensitive(raw_abs)
     locks = [
         _path_lock_file(manifest_abs, "manifest"),
         _path_lock_file(prov_abs, "prov"),
         _path_lock_file(raw_abs, "raw"),
     ]
-    if _is_canonical_snapshot_layout(raw_abs, manifest_abs) or manifest_abs.name == "source_manifest.json":
+    if _is_canonical_snapshot_layout(raw_abs, manifest_abs) or _path_names_equal(
+        manifest_abs.name, "source_manifest.json", case_insensitive=man_ci
+    ):
         locks.append(manifest_abs.parent / SNAPSHOTS_DIR_NAME / ".hydrate.lock")
-    if raw_abs.name == "raw":
+    if _path_names_equal(raw_abs.name, "raw", case_insensitive=raw_ci):
         locks.append(raw_abs.parent / SNAPSHOTS_DIR_NAME / ".hydrate.lock")
     return locks
 
@@ -240,20 +415,23 @@ def _symlink_lexical_target(link_path: Path) -> Path:
 
 def _norm_through_store(path: Path) -> Path:
     """Normalize ancestor symlinks of a store path without dereferencing a `current` commit pointer."""
-    if path.parent.name == CURRENT_LINK_NAME:
+    ci = _is_path_case_insensitive(path)
+    if _path_names_equal(path.parent.name, CURRENT_LINK_NAME, case_insensitive=ci):
         return _norm_abs_path(path.parent.parent) / CURRENT_LINK_NAME / path.name
     return _norm_abs_path(path)
 
 
-def _path_is_inside_snapshot_store_single(cand: Path) -> bool:
+def _path_is_inside_snapshot_store_single(cand: Path, *, case_insensitive: bool) -> bool:
     parts = cand.parts
     for idx, part in enumerate(parts):
-        if part.startswith(".snapshots_"):
+        p_cmp = part.casefold() if case_insensitive else part
+        if p_cmp.startswith(".snapshots_"):
             return True
-        if part == SNAPSHOTS_DIR_NAME:
+        if p_cmp == (SNAPSHOTS_DIR_NAME.casefold() if case_insensitive else SNAPSHOTS_DIR_NAME):
             if idx + 1 < len(parts):
-                child = parts[idx + 1]
-                if child == CURRENT_LINK_NAME or child.startswith(("gen_", ".stage_", ".retired_", ".locks")):
+                c_cmp = parts[idx + 1].casefold() if case_insensitive else parts[idx + 1]
+                cur_cmp = CURRENT_LINK_NAME.casefold() if case_insensitive else CURRENT_LINK_NAME
+                if c_cmp == cur_cmp or c_cmp.startswith(("gen_", ".stage_", ".retired_", ".locks")):
                     return True
             store_dir = Path(*parts[: idx + 1])
             if (store_dir / CURRENT_LINK_NAME).is_symlink() or (store_dir / ".hydrate.lock").exists():
@@ -263,8 +441,9 @@ def _path_is_inside_snapshot_store_single(cand: Path) -> bool:
 
 def _is_inside_snapshot_store(path: Path) -> bool:
     """True if `path` (lexically or after ancestor-only resolution, without dereferencing a leaf symlink) lies inside a snapshot store."""
+    ci = _is_path_case_insensitive(path)
     for cand in (Path(os.path.abspath(str(path))), _norm_abs_path(path)):
-        if _path_is_inside_snapshot_store_single(cand):
+        if _path_is_inside_snapshot_store_single(cand, case_insensitive=ci):
             return True
     return False
 
@@ -275,17 +454,22 @@ def _path_targets_snapshot_store(target: Path) -> bool:
 
 def _custom_store_stem_re(manifest_abs: Path) -> re.Pattern[str]:
     safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", manifest_abs.stem) or "manifest"
-    return re.compile(rf"^\.snapshots_{re.escape(safe_stem)}_[0-9a-f]{{12}}$")
+    flags = re.IGNORECASE if _is_path_case_insensitive(manifest_abs) else 0
+    return re.compile(rf"^\.snapshots_{re.escape(safe_stem)}_[0-9a-f]{{12}}$", flags)
 
 
 def _extract_custom_store_from_link(link_path: Path, expected_leaf: str) -> Path | None:
     if not link_path.is_symlink():
         return None
+    ci = _is_path_case_insensitive(link_path)
     lex_target = _symlink_lexical_target(link_path)
-    if lex_target.name != expected_leaf or lex_target.parent.name != CURRENT_LINK_NAME:
+    if not _path_names_equal(lex_target.name, expected_leaf, case_insensitive=ci) or not _path_names_equal(
+        lex_target.parent.name, CURRENT_LINK_NAME, case_insensitive=ci
+    ):
         return None
     store = _norm_abs_path(lex_target.parent.parent)
-    if not (store.name.startswith(".snapshots_") and store.is_dir() and not store.is_symlink()):
+    store_name = store.name.casefold() if ci else store.name
+    if not (store_name.startswith(".snapshots_") and store.is_dir() and not store.is_symlink()):
         return None
     return store
 
@@ -305,7 +489,7 @@ def _owner_matches_pair(store_dir: Path, raw_abs: Path, manifest_abs: Path) -> b
     owner_man = owner.get("manifest_path")
     if not isinstance(owner_raw, str) or not isinstance(owner_man, str):
         return False
-    return _norm_abs_path(Path(owner_raw)) == raw_abs and _norm_abs_path(Path(owner_man)) == manifest_abs
+    return _paths_equal(Path(owner_raw), raw_abs) and _paths_equal(Path(owner_man), manifest_abs)
 
 
 def _resolve_existing_custom_store_for_pair(raw_dir: Path, manifest_path: Path) -> Path:
@@ -334,8 +518,8 @@ def _resolve_existing_custom_store_for_pair(raw_dir: Path, manifest_path: Path) 
     raw_lex = Path(os.path.abspath(str(raw_dir)))
     man_lex = Path(os.path.abspath(str(manifest_path)))
     legacy_store = manifest_abs.parent / _custom_snapshot_store_dir(raw_lex, man_lex).name
-    if legacy_store != norm_store and _store_accepts_pair(legacy_store, allow_unowned=True):
-        return legacy_store
+    if not _paths_equal(legacy_store, norm_store) and _store_accepts_pair(legacy_store, allow_unowned=True):
+        return _norm_abs_path(legacy_store)
 
     # 3. Existing store in `manifest_abs.parent` whose `owner.json` explicitly names `(raw_abs, manifest_abs)`
     if manifest_abs.parent.is_dir():
@@ -354,8 +538,8 @@ def _resolve_existing_custom_store_for_pair(raw_dir: Path, manifest_path: Path) 
     if (
         m_store is not None
         and r_store is not None
-        and m_store == r_store
-        and m_store.parent == manifest_abs.parent
+        and _paths_equal(m_store, r_store)
+        and _paths_equal(m_store.parent, manifest_abs.parent)
         and _store_accepts_pair(m_store, allow_unowned=True)
     ):
         return m_store
@@ -385,7 +569,8 @@ def _reject_paths_inside_snapshot_store(
 
 def _canonical_raw_dir_is_owned(raw_dir_candidate: Path) -> str | None:
     """Return an ownership reason string if `raw_dir_candidate` belongs to a canonical layout (established, legacy, incomplete, or clean checkout)."""
-    if raw_dir_candidate.name != "raw":
+    ci = _is_path_case_insensitive(raw_dir_candidate)
+    if not _path_names_equal(raw_dir_candidate.name, "raw", case_insensitive=ci):
         return None
     canonical_current = raw_dir_candidate.parent / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME
     if canonical_current.is_symlink():
@@ -445,14 +630,14 @@ def _validate_hydration_ownership_locked(
     manifest_stem_re = _custom_store_stem_re(manifest_abs)
     scanned_dirs: list[Path] = []
     for parent_dir in (manifest_abs.parent, raw_abs.parent):
-        if parent_dir.is_dir() and parent_dir not in scanned_dirs:
+        if parent_dir.is_dir() and not any(_paths_equal(parent_dir, d) for d in scanned_dirs):
             scanned_dirs.append(parent_dir)
     for parent_dir in scanned_dirs:
         for entry in sorted(parent_dir.iterdir(), key=lambda p: p.name):
             if not (entry.is_dir() and not entry.is_symlink() and entry.name.startswith(".snapshots_")):
                 continue
             entry_norm = _norm_abs_path(entry)
-            if expected_custom_store is not None and entry_norm == expected_custom_store:
+            if expected_custom_store is not None and _paths_equal(entry_norm, expected_custom_store):
                 continue
             if not (entry / CURRENT_LINK_NAME).is_symlink():
                 continue
@@ -470,17 +655,17 @@ def _validate_hydration_ownership_locked(
                 o_raw = _norm_abs_path(Path(owner_raw_s)) if isinstance(owner_raw_s, str) else None
                 o_man = _norm_abs_path(Path(owner_man_s)) if isinstance(owner_man_s, str) else None
                 o_prov = _norm_abs_path(Path(owner_prov_s)) if isinstance(owner_prov_s, str) else None
-                if o_man == manifest_abs and o_raw != raw_abs:
+                if o_man is not None and _paths_equal(o_man, manifest_abs) and (o_raw is None or not _paths_equal(o_raw, raw_abs)):
                     raise ManifestError(
                         f"Manifest ownership conflict: {manifest_abs} is already owned by pair "
                         f"(raw_dir={owner_raw_s}, store={entry.name}) and cannot be taken over for raw_dir={raw_abs}."
                     )
-                if o_prov == prov_abs and o_raw != raw_abs:
+                if o_prov is not None and _paths_equal(o_prov, prov_abs) and (o_raw is None or not _paths_equal(o_raw, raw_abs)):
                     raise ManifestError(
                         f"Provenance ownership conflict: {prov_abs} is already owned by pair "
                         f"(raw_dir={owner_raw_s}, store={entry.name}) and cannot be taken over for raw_dir={raw_abs}."
                     )
-                if o_raw == raw_abs and o_man != manifest_abs:
+                if o_raw is not None and _paths_equal(o_raw, raw_abs) and (o_man is None or not _paths_equal(o_man, manifest_abs)):
                     raise ManifestError(
                         f"Raw-directory ownership conflict: {raw_abs} is already owned by pair "
                         f"(manifest={owner_man_s}, store={entry.name}) and cannot be bound to manifest={manifest_abs}."
@@ -488,7 +673,7 @@ def _validate_hydration_ownership_locked(
                 continue
 
             # Pre-upgrade `f44f65f` store (no `owner.json`): detect active ownership of a standalone regular manifest
-            if parent_dir == manifest_abs.parent and manifest_stem_re.match(entry.name) is not None and manifest_abs.is_file():
+            if _paths_equal(parent_dir, manifest_abs.parent) and manifest_stem_re.match(entry.name) is not None and manifest_abs.is_file():
                 other_owned = False
                 try:
                     other_gen = (entry / CURRENT_LINK_NAME).resolve(strict=True)
@@ -523,7 +708,8 @@ def _validate_hydration_ownership_locked(
     # 3. Protect canonical `source_manifest.json` across ALL canonical states:
     #    established `snapshots/current`, valid/incomplete/corrupted canonical `raw/`, and clean checkouts
     #    with tracked regular `source_manifest.json` (and/or `PROVENANCE.md`) while `raw/` is absent.
-    if not is_canonical and manifest_abs.name == "source_manifest.json":
+    man_ci = _is_path_case_insensitive(manifest_abs)
+    if not is_canonical and _path_names_equal(manifest_abs.name, "source_manifest.json", case_insensitive=man_ci):
         assert expected_custom_store is not None
         custom_store_already_active = (expected_custom_store / CURRENT_LINK_NAME).is_symlink()
         if canonical_current.is_symlink():
@@ -644,8 +830,11 @@ def _fsync_dir(path: Path) -> None:
 
 
 def _is_canonical_snapshot_layout(raw_abs: Path, manifest_abs: Path) -> bool:
-    """True only when the caller targets the canonical `<data_root>/raw` + `<data_root>/source_manifest.json` pair."""
-    return manifest_abs.name == "source_manifest.json" and raw_abs == (manifest_abs.parent / "raw")
+    """True only when the caller targets the canonical `<data_root>/raw` + `<data_root>/source_manifest.json` pair (filesystem-aware)."""
+    ci = _is_path_case_insensitive(manifest_abs)
+    return _path_names_equal(manifest_abs.name, "source_manifest.json", case_insensitive=ci) and _paths_equal(
+        raw_abs, manifest_abs.parent / "raw", case_insensitive=ci
+    )
 
 
 def _custom_snapshot_store_dir(raw_abs: Path, manifest_abs: Path) -> Path:
@@ -656,7 +845,8 @@ def _custom_snapshot_store_dir(raw_abs: Path, manifest_abs: Path) -> Path:
 
 
 def _custom_provenance_path(manifest_abs: Path) -> Path:
-    if manifest_abs.name == "source_manifest.json":
+    ci = _is_path_case_insensitive(manifest_abs)
+    if _path_names_equal(manifest_abs.name, "source_manifest.json", case_insensitive=ci):
         return manifest_abs.parent / "PROVENANCE.md"
     return manifest_abs.with_suffix(".provenance.md")
 
@@ -666,7 +856,10 @@ def _link_targets_path(link_path: Path, expected_target: Path) -> bool:
     if not link_path.is_symlink():
         return False
     resolved_lex = _symlink_lexical_target(link_path)
-    return _norm_through_store(resolved_lex) == _norm_through_store(Path(os.path.normpath(str(expected_target))))
+    return _paths_equal(
+        _norm_through_store(resolved_lex),
+        _norm_through_store(Path(os.path.normpath(str(expected_target)))),
+    )
 
 
 def resolve_active_snapshot(
@@ -1822,6 +2015,9 @@ def recover_canonical_mirrors(
             f"Canonical mirror recovery applies only to canonical <data_root>/raw + <data_root>/source_manifest.json layouts "
             f"(got raw_dir={raw_abs}, manifest={manifest_abs})."
         )
+    raw_abs = manifest_abs.parent / "raw"
+    manifest_abs = manifest_abs.parent / "source_manifest.json"
+    prov_abs = manifest_abs.parent / "PROVENANCE.md"
     snapshots_dir = manifest_abs.parent / SNAPSHOTS_DIR_NAME
     current_link = snapshots_dir / CURRENT_LINK_NAME
 
@@ -2218,7 +2414,7 @@ def prune_inactive_snapshots(
     keep_previous: int = 1,
 ) -> list[str]:
     """Explicit offline maintenance helper to prune old inactive generations and retired legacy raw dirs when no readers are active."""
-    snapshots_dir = snapshots_dir.resolve()
+    snapshots_dir = _canonicalize_existing_dir(snapshots_dir) if snapshots_dir.is_dir() else snapshots_dir.resolve()
     current_link = snapshots_dir / CURRENT_LINK_NAME
     if not snapshots_dir.exists() or not current_link.is_symlink():
         return []
@@ -2369,6 +2565,16 @@ def hydrate_all(
 
         # Serialize ownership validation, active-pin checks, activation, and mirror updates under shared path locks
         with _snapshot_multi_lock(lock_files):
+            # Re-normalize under the writer lock so if a competing writer just created a case-variant
+            # entry before releasing the lock, we observe its exact on-disk spelling & ownership state.
+            raw_abs = _norm_abs_path(raw_dir)
+            manifest_abs = _norm_abs_path(manifest_path)
+            is_canonical = _is_canonical_snapshot_layout(raw_abs, manifest_abs)
+            prov_abs = _custom_provenance_path(manifest_abs)
+            if is_canonical:
+                raw_abs = manifest_abs.parent / "raw"
+                manifest_abs = manifest_abs.parent / "source_manifest.json"
+                prov_abs = manifest_abs.parent / "PROVENANCE.md"
             expected_custom_store = (
                 None if is_canonical else _resolve_existing_custom_store_for_pair(raw_dir, manifest_path)
             )

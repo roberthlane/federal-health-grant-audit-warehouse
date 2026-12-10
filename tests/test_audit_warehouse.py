@@ -4107,3 +4107,343 @@ def test_canonical_pin_protected_when_raw_absent_incomplete_or_corrupt(tmp_path:
     assert _run_fresh_verify_subprocess(own_raw, own_man).returncode == 0
     # And canonical snapshot in `clean_data` still verifies cleanly!
     assert _run_fresh_verify_subprocess(clean_data / "raw", clean_data / "source_manifest.json").returncode == 0
+
+
+def test_case_insensitive_aliases_blocked_for_canonical_manifest_and_raw(tmp_path: Path) -> None:
+    """Eleventh-pass P1 regression (reproduced cases 1 & 2 + custom aliases on a real case-insensitive volume):
+    case variants such as `SOURCE_MANIFEST.json`, `Raw`, `DATA/SOURCE_MANIFEST.json`, and `SNAPSHOTS/CURRENT/RAW`
+    MUST resolve to the same filesystem entry for ownership checks and locks, fail closed before altering
+    manifests/provenance/raw/pointers, and leave canonical restore and fresh CLI verification intact.
+    """
+    if not hydrate_mod._is_path_case_insensitive(tmp_path):
+        pytest.skip("Requires a case-insensitive filesystem volume")
+
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="CI ALIAS 500K", override_first_nih_amount=500000.0)
+    post_525 = _make_mock_api_post_fn(mutate_first_nih_title="CI ALIAS 525K", override_first_nih_amount=525000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="CI HIJACK 575K", override_first_nih_amount=575000.0)
+
+    seed_root = tmp_path / "seed_ci_alias"
+    hydrate_all(raw_dir=seed_root / "raw", manifest_path=seed_root / "source_manifest.json", write_manifest=True, post_fn=post_500)
+    seed_snap = resolve_active_snapshot(seed_root / "raw", seed_root / "source_manifest.json")
+
+    # --- Case 1: clean canonical checkout (source_manifest.json + PROVENANCE.md, no raw/, no snapshots/current) ---
+    c1_data = tmp_path / "case1_clean" / "data"
+    c1_data.mkdir(parents=True, exist_ok=True)
+    c1_raw = c1_data / "raw"
+    c1_man = c1_data / "source_manifest.json"
+    c1_prov = c1_data / "PROVENANCE.md"
+    shutil.copy2(seed_snap.manifest_path, c1_man)
+    shutil.copy2(seed_snap.provenance_path, c1_prov)
+    c1_man_bytes = c1_man.read_bytes()
+    c1_prov_bytes = c1_prov.read_bytes()
+    c1_alt_raw = tmp_path / "case1_clean" / "alt_raw"
+
+    # Canonical writer and alias writer MUST share manifest, provenance, and canonical store locks!
+    canon_locks = {
+        hydrate_mod._path_identity_key(p)
+        for p in hydrate_mod._hydrate_writer_lock_files(
+            hydrate_mod._norm_abs_path(c1_raw),
+            hydrate_mod._norm_abs_path(c1_man),
+            hydrate_mod._custom_provenance_path(hydrate_mod._norm_abs_path(c1_man)),
+        )
+    }
+    alias_man_norm = hydrate_mod._norm_abs_path(c1_data / "SOURCE_MANIFEST.json")
+    alias_locks = {
+        hydrate_mod._path_identity_key(p)
+        for p in hydrate_mod._hydrate_writer_lock_files(
+            hydrate_mod._norm_abs_path(c1_alt_raw),
+            alias_man_norm,
+            hydrate_mod._custom_provenance_path(alias_man_norm),
+        )
+    }
+    shared_c1 = canon_locks & alias_locks
+    assert len(shared_c1) == 3
+
+    # Conflicting re-pins/restores via `SOURCE_MANIFEST.json`, `DATA/SOURCE_MANIFEST.json`, and uncreated `data/Raw` MUST fail!
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=c1_alt_raw, manifest_path=c1_data / "SOURCE_MANIFEST.json", write_manifest=True, post_fn=post_575)
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=c1_alt_raw, manifest_path=c1_data / "SOURCE_MANIFEST.json", write_manifest=False, post_fn=post_500)
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(
+            raw_dir=c1_alt_raw,
+            manifest_path=tmp_path / "case1_clean" / "DATA" / "SOURCE_MANIFEST.json",
+            write_manifest=True,
+            post_fn=post_575,
+        )
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=c1_data / "Raw", manifest_path=c1_data / "alt_pin.json", write_manifest=True, post_fn=post_575)
+
+    assert not c1_alt_raw.exists() and not c1_alt_raw.is_symlink()
+    assert not (c1_data / "alt_pin.json").exists()
+    assert not c1_raw.exists() and not c1_raw.is_symlink()
+    assert not (c1_data / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME).exists()
+    assert c1_man.is_file() and not c1_man.is_symlink() and c1_man.read_bytes() == c1_man_bytes
+    assert c1_prov.is_file() and not c1_prov.is_symlink() and c1_prov.read_bytes() == c1_prov_bytes
+
+    # Subsequent canonical restoration MUST succeed against the original pin and pass fresh CLI verify!
+    hydrate_all(raw_dir=c1_raw, manifest_path=c1_man, write_manifest=False, post_fn=post_500)
+    assert c1_man.is_file() and not c1_man.is_symlink() and c1_man.read_bytes() == c1_man_bytes
+    assert c1_prov.is_file() and not c1_prov.is_symlink() and c1_prov.read_bytes() == c1_prov_bytes
+    assert _run_fresh_verify_subprocess(c1_raw, c1_man).returncode == 0
+    conn1, _ = build_warehouse(raw_dir=c1_raw, manifest_path=c1_man, db_path=tmp_path / "ci_c1.duckdb")
+    try:
+        amt1 = conn1.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt1) == 500000.0
+    finally:
+        conn1.close()
+
+    # --- Case 2: valid legacy canonical `raw/` + custom re-pin using `Raw` and alternate manifest ---
+    c2_data = tmp_path / "case2_legacy" / "data"
+    c2_raw = c2_data / "raw"
+    c2_man = c2_data / "source_manifest.json"
+    c2_prov = c2_data / "PROVENANCE.md"
+    shutil.copytree(seed_snap.raw_dir, c2_raw)
+    shutil.copy2(seed_snap.manifest_path, c2_man)
+    shutil.copy2(seed_snap.provenance_path, c2_prov)
+    c2_man_bytes = c2_man.read_bytes()
+    c2_prov_bytes = c2_prov.read_bytes()
+    c2_raw_files = {p.name: p.read_bytes() for p in c2_raw.iterdir() if p.is_file()}
+
+    c2_canon_locks = {
+        hydrate_mod._path_identity_key(p)
+        for p in hydrate_mod._hydrate_writer_lock_files(
+            hydrate_mod._norm_abs_path(c2_raw),
+            hydrate_mod._norm_abs_path(c2_man),
+            hydrate_mod._custom_provenance_path(hydrate_mod._norm_abs_path(c2_man)),
+        )
+    }
+    c2_alias_raw_locks = {
+        hydrate_mod._path_identity_key(p)
+        for p in hydrate_mod._hydrate_writer_lock_files(
+            hydrate_mod._norm_abs_path(c2_data / "Raw"),
+            hydrate_mod._norm_abs_path(c2_data / "alt_pin.json"),
+            hydrate_mod._custom_provenance_path(hydrate_mod._norm_abs_path(c2_data / "alt_pin.json")),
+        )
+    }
+    assert len(c2_canon_locks & c2_alias_raw_locks) == 2
+
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=c2_data / "Raw", manifest_path=c2_data / "alt_pin.json", write_manifest=True, post_fn=post_575)
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(
+            raw_dir=tmp_path / "case2_legacy" / "DATA" / "RAW",
+            manifest_path=c2_data / "alt_pin_2.json",
+            write_manifest=True,
+            post_fn=post_575,
+        )
+
+    assert c2_raw.is_dir() and not c2_raw.is_symlink()
+    assert {p.name: p.read_bytes() for p in c2_raw.iterdir() if p.is_file()} == c2_raw_files
+    assert c2_man.is_file() and not c2_man.is_symlink() and c2_man.read_bytes() == c2_man_bytes
+    assert c2_prov.is_file() and not c2_prov.is_symlink() and c2_prov.read_bytes() == c2_prov_bytes
+    assert not (c2_data / "alt_pin.json").exists()
+    assert not (c2_data / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME).exists()
+
+    # Original legacy canonical pair MUST still pass fresh CLI verification & build $500,000!
+    v2 = _run_fresh_verify_subprocess(c2_raw, c2_man)
+    assert v2.returncode == 0, v2.stderr
+    conn2, _ = build_warehouse(raw_dir=c2_raw, manifest_path=c2_man, db_path=tmp_path / "ci_c2.duckdb")
+    try:
+        amt2 = conn2.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt2) == 500000.0
+    finally:
+        conn2.close()
+
+    # Established canonical snapshot store accessed via case alias (`SNAPSHOTS/CURRENT/RAW`) is also blocked
+    hydrate_all(raw_dir=c2_raw, manifest_path=c2_man, write_manifest=True, post_fn=post_500)
+    cur_before = os.readlink(c2_data / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME)
+    with pytest.raises(ManifestError, match="Snapshot-store ownership conflict"):
+        hydrate_all(
+            raw_dir=c2_data / "SNAPSHOTS" / "CURRENT" / "RAW",
+            manifest_path=c2_data / "alt_pin_3.json",
+            write_manifest=True,
+            post_fn=post_575,
+        )
+    assert os.readlink(c2_data / SNAPSHOTS_DIR_NAME / CURRENT_LINK_NAME) == cur_before
+    assert _run_fresh_verify_subprocess(c2_raw, c2_man).returncode == 0
+
+    # --- Case 3: existing custom store preserves ownership & same-pair compatibility across case aliases ---
+    cust = tmp_path / "case3_custom"
+    c3_raw = cust / "raw-A"
+    c3_man = cust / "shared-pin.json"
+    hydrate_all(raw_dir=c3_raw, manifest_path=c3_man, write_manifest=True, post_fn=post_500)
+    orig_store_names = [p.name for p in cust.iterdir() if p.name.startswith(".snapshots_")]
+    assert len(orig_store_names) == 1
+    orig_cur = os.readlink(cust / orig_store_names[0] / CURRENT_LINK_NAME)
+
+    with pytest.raises(ManifestError, match="Manifest ownership conflict"):
+        hydrate_all(raw_dir=cust / "raw-B", manifest_path=cust / "SHARED-PIN.json", write_manifest=True, post_fn=post_575)
+    with pytest.raises(ManifestError, match="Raw-directory ownership conflict"):
+        hydrate_all(raw_dir=cust / "RAW-A", manifest_path=cust / "other-pin.json", write_manifest=True, post_fn=post_575)
+    assert os.readlink(cust / orig_store_names[0] / CURRENT_LINK_NAME) == orig_cur
+
+    # Legitimate same-pair re-pin & pinned reader via case aliases reuse the exact existing store!
+    snap_alias = resolve_active_snapshot(cust / "RAW-A", cust / "SHARED-PIN.json")
+    assert snap_alias.generation_id is not None
+    hydrate_all(raw_dir=cust / "RAW-A", manifest_path=cust / "SHARED-PIN.json", write_manifest=True, post_fn=post_525)
+    assert [p.name for p in cust.iterdir() if p.name.startswith(".snapshots_")] == orig_store_names
+    assert _run_fresh_verify_subprocess(c3_raw, c3_man).returncode == 0
+
+
+def test_case_insensitive_competing_alias_writers_share_lock_and_serialize(tmp_path: Path) -> None:
+    """Eleventh-pass P1 concurrency regression on a real case-insensitive volume:
+    1. Case variants targeting the SAME as-yet-uncreated manifest or raw directory share the exact same
+       writer lock file before either entry exists.
+    2. Competing concurrent writers racing on uncreated `shared-pin.json` vs `SHARED-PIN.json` (and on
+       uncreated `shared-raw` vs `SHARED-RAW`) serialize cleanly so only one claims ownership and the
+       loser fails closed without altering the winner's snapshot.
+    """
+    if not hydrate_mod._is_path_case_insensitive(tmp_path):
+        pytest.skip("Requires a case-insensitive filesystem volume")
+
+    post_500 = _make_mock_api_post_fn(mutate_first_nih_title="RACE CI 500K", override_first_nih_amount=500000.0)
+    post_575 = _make_mock_api_post_fn(mutate_first_nih_title="RACE CI 575K", override_first_nih_amount=575000.0)
+
+    # 1. Exact lock sharing for as-yet-uncreated case variants (manifest, provenance, and raw dir)
+    uncreated = tmp_path / "uncreated_locks"
+    uncreated.mkdir(parents=True, exist_ok=True)
+    m_lo = hydrate_mod._norm_abs_path(uncreated / "new-pin.json")
+    m_hi = hydrate_mod._norm_abs_path(uncreated / "NEW-PIN.json")
+    assert hydrate_mod._path_lock_file(m_lo, "manifest") == hydrate_mod._path_lock_file(m_hi, "manifest")
+    assert hydrate_mod._path_lock_file(
+        hydrate_mod._custom_provenance_path(m_lo), "prov"
+    ) == hydrate_mod._path_lock_file(hydrate_mod._custom_provenance_path(m_hi), "prov")
+    r_lo = hydrate_mod._norm_abs_path(uncreated / "new-raw")
+    r_hi = hydrate_mod._norm_abs_path(uncreated / "NEW-RAW")
+    assert hydrate_mod._path_lock_file(r_lo, "raw") == hydrate_mod._path_lock_file(r_hi, "raw")
+
+    # 2. Competing concurrent writers targeting uncreated `shared-pin.json` vs `SHARED-PIN.json`
+    race_m = tmp_path / "race_manifest_case"
+    race_m.mkdir(parents=True, exist_ok=True)
+    barrier_m = threading.Barrier(2, timeout=15.0)
+    out_m: dict[str, dict[str, object]] = {}
+
+    def run_m(name: str, r_path: Path, m_path: Path, post_fn) -> None:
+        def on_step(step: str) -> None:
+            if step == "before_writer_lock":
+                barrier_m.wait()
+
+        try:
+            res = hydrate_all(raw_dir=r_path, manifest_path=m_path, write_manifest=True, post_fn=post_fn, on_promote_step=on_step)
+            out_m[name] = {"ok": True, "sha": res["sources"][0]["sha256"]}
+        except BaseException as exc:
+            out_m[name] = {"ok": False, "exc": exc}
+
+    t1 = threading.Thread(target=run_m, args=("lo", race_m / "raw-A", race_m / "shared-pin.json", post_500))
+    t2 = threading.Thread(target=run_m, args=("hi", race_m / "raw-B", race_m / "SHARED-PIN.json", post_575))
+    t1.start()
+    t2.start()
+    t1.join(timeout=30.0)
+    t2.join(timeout=30.0)
+
+    winners_m = [k for k, v in out_m.items() if v.get("ok") is True]
+    losers_m = [k for k, v in out_m.items() if v.get("ok") is False]
+    assert len(winners_m) == 1 and len(losers_m) == 1, f"Expected 1 winner & 1 loser, got {out_m}"
+    assert isinstance(out_m[losers_m[0]]["exc"], ManifestError)
+    assert "Manifest ownership conflict" in str(out_m[losers_m[0]]["exc"])
+    w_m = winners_m[0]
+    win_raw_m = race_m / ("raw-A" if w_m == "lo" else "raw-B")
+    lose_raw_m = race_m / ("raw-B" if w_m == "lo" else "raw-A")
+    win_man_m = race_m / ("shared-pin.json" if w_m == "lo" else "SHARED-PIN.json")
+    exp_amt_m = 500000.0 if w_m == "lo" else 575000.0
+    assert not lose_raw_m.exists() and not lose_raw_m.is_symlink()
+    assert _run_fresh_verify_subprocess(win_raw_m, win_man_m).returncode == 0
+    conn_m, _ = build_warehouse(raw_dir=win_raw_m, manifest_path=win_man_m, db_path=tmp_path / "race_ci_m.duckdb")
+    try:
+        amt_m = conn_m.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_m) == exp_amt_m
+    finally:
+        conn_m.close()
+
+    # 3. Competing concurrent writers targeting uncreated `shared-raw` vs `SHARED-RAW`
+    race_r = tmp_path / "race_raw_case"
+    race_r.mkdir(parents=True, exist_ok=True)
+    barrier_r = threading.Barrier(2, timeout=15.0)
+    out_r: dict[str, dict[str, object]] = {}
+
+    def run_r(name: str, r_path: Path, m_path: Path, post_fn) -> None:
+        def on_step(step: str) -> None:
+            if step == "before_writer_lock":
+                barrier_r.wait()
+
+        try:
+            res = hydrate_all(raw_dir=r_path, manifest_path=m_path, write_manifest=True, post_fn=post_fn, on_promote_step=on_step)
+            out_r[name] = {"ok": True, "sha": res["sources"][0]["sha256"]}
+        except BaseException as exc:
+            out_r[name] = {"ok": False, "exc": exc}
+
+    t3 = threading.Thread(target=run_r, args=("lo", race_r / "shared-raw", race_r / "pin-A.json", post_500))
+    t4 = threading.Thread(target=run_r, args=("hi", race_r / "SHARED-RAW", race_r / "pin-B.json", post_575))
+    t3.start()
+    t4.start()
+    t3.join(timeout=30.0)
+    t4.join(timeout=30.0)
+
+    winners_r = [k for k, v in out_r.items() if v.get("ok") is True]
+    losers_r = [k for k, v in out_r.items() if v.get("ok") is False]
+    assert len(winners_r) == 1 and len(losers_r) == 1, f"Expected 1 winner & 1 loser, got {out_r}"
+    assert isinstance(out_r[losers_r[0]]["exc"], ManifestError)
+    assert "Raw-directory ownership conflict" in str(out_r[losers_r[0]]["exc"])
+    w_r = winners_r[0]
+    win_raw_r = race_r / ("shared-raw" if w_r == "lo" else "SHARED-RAW")
+    win_man_r = race_r / ("pin-A.json" if w_r == "lo" else "pin-B.json")
+    lose_man_r = race_r / ("pin-B.json" if w_r == "lo" else "pin-A.json")
+    exp_amt_r = 500000.0 if w_r == "lo" else 575000.0
+    assert not lose_man_r.exists() and not lose_man_r.is_symlink()
+    assert _run_fresh_verify_subprocess(win_raw_r, win_man_r).returncode == 0
+    conn_r, _ = build_warehouse(raw_dir=win_raw_r, manifest_path=win_man_r, db_path=tmp_path / "race_ci_r.duckdb")
+    try:
+        amt_r = conn_r.execute(
+            "SELECT award_amount FROM raw_nih_projects WHERE source_institution_slug = 'umich' AND fiscal_year = 2022"
+        ).fetchone()[0]
+        assert float(amt_r) == exp_amt_r
+    finally:
+        conn_r.close()
+
+
+def test_case_sensitive_filesystem_preserves_distinct_case_paths_and_locks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Eleventh-pass P1 companion check: on case-sensitive filesystems (`_is_path_case_insensitive == False`),
+    differently cased spellings remain distinct paths, distinct canonical checks, and distinct lock keys.
+    """
+    monkeypatch.setattr(hydrate_mod, "_is_path_case_insensitive", lambda _p: False)
+    d = tmp_path / "cs_sim"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "source_manifest.json").write_text("{}", encoding="utf-8")
+
+    assert hydrate_mod._norm_abs_path(d / "SOURCE_MANIFEST.json").name == "SOURCE_MANIFEST.json"
+    assert hydrate_mod._norm_abs_path(d / "Raw").name == "Raw"
+    assert not hydrate_mod._paths_equal(d / "raw", d / "Raw")
+    assert not hydrate_mod._paths_equal(d / "source_manifest.json", d / "SOURCE_MANIFEST.json")
+    assert not hydrate_mod._is_canonical_snapshot_layout(d / "Raw", d / "source_manifest.json")
+    assert not hydrate_mod._is_canonical_snapshot_layout(d / "raw", d / "SOURCE_MANIFEST.json")
+    assert hydrate_mod._canonical_raw_dir_is_owned(d / "Raw") is None
+    assert hydrate_mod._path_lock_file(d / "shared-pin.json", "manifest") != hydrate_mod._path_lock_file(
+        d / "SHARED-PIN.json", "manifest"
+    )
+    assert hydrate_mod._path_lock_file(d / "raw", "raw") != hydrate_mod._path_lock_file(d / "Raw", "raw")
+    cs_canon = {
+        str(p)
+        for p in hydrate_mod._hydrate_writer_lock_files(
+            hydrate_mod._norm_abs_path(d / "raw"),
+            hydrate_mod._norm_abs_path(d / "source_manifest.json"),
+            hydrate_mod._custom_provenance_path(hydrate_mod._norm_abs_path(d / "source_manifest.json")),
+        )
+    }
+    cs_upper = {
+        str(p)
+        for p in hydrate_mod._hydrate_writer_lock_files(
+            hydrate_mod._norm_abs_path(tmp_path / "alt_raw"),
+            hydrate_mod._norm_abs_path(d / "SOURCE_MANIFEST.json"),
+            hydrate_mod._custom_provenance_path(hydrate_mod._norm_abs_path(d / "SOURCE_MANIFEST.json")),
+        )
+    }
+    assert cs_canon.isdisjoint(cs_upper)
